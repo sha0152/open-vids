@@ -1,0 +1,104 @@
+name: Build DMG (unsigned)
+
+# Builds a macOS .dmg without the updater signing key. A fork does not carry the upstream release
+# secrets, and the Release workflow rightly refuses to ship without updater artifacts. This workflow
+# is the manual fallback: an ad-hoc signed app for direct install, with no updater artifacts, so it
+# never feeds `latest.json`. Use the Release workflow when the signing key is configured.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS ${{ github.ref_name }}
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          lfs: false
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+
+      - name: Fetch the tag
+        run: git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch, 2026-10-01
+        with:
+          toolchain: stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Verify the tag matches the app version
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          declared="$(bun scripts/desktop-version.ts --print)"
+          if [ "$version" != "$declared" ]; then
+            echo "tag ${GITHUB_REF_NAME} says ${version}, but the app version is ${declared}" >&2
+            exit 1
+          fi
+          bun scripts/desktop-version.ts --check
+
+      - name: Build workspace packages
+        run: bun run --cwd apps/desktop build:hyperframes
+
+      - name: Stage the runtime
+        run: bun run --cwd apps/desktop stage
+
+      # No OPENVIDS_RELEASE: tauri-build.mjs then turns updater artifacts off, so no signing key is needed.
+      - name: Build the app
+        run: bun apps/desktop/scripts/tauri-build.mjs
+
+      - name: Collect the DMG
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          dmg="$(find apps/desktop/src-tauri/target/release/bundle/dmg -maxdepth 1 -name 'OpenVids_*.dmg' -print -quit)"
+          if [ -z "$dmg" ]; then
+            echo "no .dmg in apps/desktop/src-tauri/target/release/bundle/dmg" >&2
+            exit 1
+          fi
+          mkdir -p release-assets
+          cp "$dmg" "release-assets/OpenVids_${version}_$(uname -m).dmg"
+
+      - name: Upload the DMG
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-macos-unsigned
+          path: release-assets/
+          if-no-files-found: error
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" release-assets/*.dmg --clobber
+            gh release edit "${GITHUB_REF_NAME}" --draft=false
+          else
+            gh release create "${GITHUB_REF_NAME}" release-assets/*.dmg \
+              --title "OpenVids ${version}" \
+              --notes-from-tag
+          fi
