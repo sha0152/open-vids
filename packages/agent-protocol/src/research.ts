@@ -584,6 +584,8 @@ export interface AssetProvenance {
   sha256: string;
   originalSha256: string;
   bytes: number;
+  /** Seconds (audio/video) as the imported file measures, when known. Absent in older records. */
+  duration?: number | null;
   contentType: string;
   /** How the original was converted for the editor ("VP9/WebM → H.264/MP4"); null when kept as downloaded. */
   converted: string | null;

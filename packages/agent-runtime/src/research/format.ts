@@ -162,6 +162,7 @@ export function formatImport(result: ImportAssetResult): string {
     );
   }
   lines.push(`Source: ${provenanceLine(provenance)}`);
+  if (provenance.duration != null) lines.push(`Duration: ${seconds(provenance.duration)}.`);
   if (provenance.licenseStatus !== "clear") {
     lines.push(`Credit line: ${provenance.attribution}`);
   }

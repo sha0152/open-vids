@@ -24,7 +24,7 @@ import type {
 } from "@hyperframes/studio-server";
 import { previewChangeOwner } from "./vite.preview-watch";
 interface StudioApiFetch {
-  fetch(request: Request): Promise<Response>;
+  fetch(request: Request, env?: unknown): Promise<Response>;
 }
 
 interface StudioServerDevModule {
@@ -298,8 +298,11 @@ function devProjectApi(): Plugin {
           const api = await getApi();
           const url = new URL(req.url, `http://${req.headers.host}`);
           url.pathname = url.pathname.slice(4);
+          // The upload route parses multipart straight from the Node request; reading it into a Buffer first
+          // would put a long recording in memory.
+          const streamsRawUpload = req.method === "POST" && /\/upload\/?$/.test(url.pathname);
           let body: Buffer | undefined;
-          if (req.method !== "GET" && req.method !== "HEAD") {
+          if (!streamsRawUpload && req.method !== "GET" && req.method !== "HEAD") {
             const bytes = await readNodeRequestBody(req);
             body = bytes.byteLength > 0 ? bytes : undefined;
           }
@@ -313,7 +316,10 @@ function devProjectApi(): Plugin {
             body,
             signal,
           });
-          const response = await api.fetch(fetchReq);
+          const response = await api.fetch(
+            fetchReq,
+            streamsRawUpload ? { incoming: req } : undefined,
+          );
           await bridgeHonoResponse(response, res);
         } catch (err) {
           console.error("[Studio API] Error:", err);

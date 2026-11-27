@@ -655,6 +655,13 @@ never from model-supplied text.
   Story rebuild turn offers none; Jev and the other specialists never get them. The tools are offered whenever a research
   host exists; an unreadable policy at turn start is re-read by the first research call. `TurnResearch.execute`
   re-checks the caller against the same function.
+- **Music beds and sound effects.** A music bed or an effect is `mediaKind: "audio"`: the audio sources are ccMixter,
+  Openverse, Internet Archive and Wikimedia Commons (Freesound once the user saves its key). The role prompts
+  (`MUSIC_DIRECTOR` / `MUSIC_AUDIO`) prefer CC0/public-domain or CC BY/CC BY-SA, never all-rights-reserved, and a
+  restricted (non-commercial/no-derivatives) track asks the user for that asset. Research imports one track and reports
+  its project path, duration, author, license and credit line; the Director (Audio on) or Audio then places it on its
+  own track with `add_clip` (`duration`, `mediaStart`), trims it with `trim_clip`/`split_clip`, fades it over 1–2 s and
+  keeps it at volume 0.2–0.4, ducking it under speech with `duck_audio` (or `set_volume_automation`).
 - **Site scope**: Allow once on a website card covers that card's site only (per-site grants in the Studio server,
   `WebsiteGrantStore`); Turn on covers every site. Linked sites = deliberate links (scheme or `www.`) of the whole chat
   plus bare domains of the current turn, minus the user's `excludedSites` (`chatLinkedSites`, `src/research/linkedSites.ts`).

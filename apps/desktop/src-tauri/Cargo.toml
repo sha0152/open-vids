@@ -1,6 +1,6 @@
 [package]
 name = "openvids-desktop"
-version = "0.5.5"
+version = "0.5.7"
 description = "OpenVids — agent-native desktop video editor"
 homepage = "https://openvids.ai"
 authors = ["OpenVids"]

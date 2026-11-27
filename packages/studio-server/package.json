@@ -89,6 +89,7 @@
     "report:gsap-writers": "bun src/routes/gsapMutationCapabilities.report.ts"
   },
   "dependencies": {
+    "@fastify/busboy": "^3.2.6",
     "@hyperframes/agent-protocol": "workspace:*",
     "@hyperframes/core": "workspace:*",
     "@hyperframes/parsers": "workspace:*",

@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { registerFileRoutes } from "./files";
+import { Readable } from "node:stream";
+import { processUploadedStream, registerFileRoutes } from "./files";
 import { fileContentVersion } from "../helpers/fileVersion";
 import type { StudioApiAdapter } from "../types";
 
@@ -384,11 +385,21 @@ describe("resolveProjectPath why", () => {
 describe("upload collision races", () => {
   function raceDuringRead(filename: string, collide: () => void) {
     const file = new File(["new upload"], filename);
-    const read = file.arrayBuffer.bind(file);
-    vi.spyOn(file, "arrayBuffer").mockImplementation(async () => {
-      collide();
-      return read();
-    });
+    // The upload path streams the blob to a staging file; hook whichever read the blob offers so the collision
+    // lands in the same window (after the name check, before the file is published).
+    if (typeof file.stream === "function") {
+      const stream = file.stream.bind(file);
+      vi.spyOn(file, "stream").mockImplementation(() => {
+        collide();
+        return stream();
+      });
+    } else {
+      const read = file.arrayBuffer.bind(file);
+      vi.spyOn(file, "arrayBuffer").mockImplementation(async () => {
+        collide();
+        return read();
+      });
+    }
     const form = new FormData();
     form.append("files", file);
     vi.spyOn(Request.prototype, "formData").mockResolvedValue(form);
@@ -436,5 +447,54 @@ describe("upload collision races", () => {
     const response = await upload(app);
     expect(await response.json()).toMatchObject({ files: [] });
     expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("outside secret");
+  });
+});
+
+function streamedUpload(filename: string, bytes: string) {
+  const boundary = "----openvids-stream-boundary";
+  const body = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    ),
+    Buffer.from(bytes),
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  return Object.assign(Readable.from([body]), {
+    headers: {
+      "content-type": `multipart/form-data; boundary=${boundary}`,
+      "content-length": String(body.length),
+    },
+  });
+}
+
+describe("streaming upload", () => {
+  it("stores a file straight from the raw request stream", async () => {
+    const { project } = fixture();
+    const results = await processUploadedStream(
+      streamedUpload("streamed.txt", "streamed bytes"),
+      project,
+      project,
+    );
+    expect(results.uploaded).toEqual(["streamed.txt"]);
+    expect(readFileSync(join(project, "streamed.txt"), "utf8")).toBe("streamed bytes");
+  });
+
+  it("skips a file over the configured limit without leaving a staging file", async () => {
+    const { project } = fixture();
+    const previous = process.env.HYPERFRAMES_MAX_UPLOAD_BYTES;
+    process.env.HYPERFRAMES_MAX_UPLOAD_BYTES = "4";
+    try {
+      const results = await processUploadedStream(
+        streamedUpload("too-big.txt", "0123456789"),
+        project,
+        project,
+      );
+      expect(results.uploaded).toEqual([]);
+      expect(results.skipped).toEqual(["too-big.txt"]);
+      expect(existsSync(join(project, "too-big.txt"))).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.HYPERFRAMES_MAX_UPLOAD_BYTES;
+      else process.env.HYPERFRAMES_MAX_UPLOAD_BYTES = previous;
+    }
   });
 });

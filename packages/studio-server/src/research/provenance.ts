@@ -47,6 +47,7 @@ function recordOf(raw: unknown): AssetProvenance | null {
   const policyMode = oneOf(ASSET_SEARCH_MODES, raw.policyMode);
   const retrievedAt = count(raw.retrievedAt);
   const bytes = count(raw.bytes);
+  const duration = count(raw.duration);
   const pageUrl = maybeText(raw.pageUrl);
   const authorUrl = maybeText(raw.authorUrl);
   const author = maybeText(raw.author);
@@ -123,6 +124,7 @@ function recordOf(raw: unknown): AssetProvenance | null {
     sha256,
     originalSha256,
     bytes,
+    ...(duration !== null && { duration }),
     contentType,
     converted,
     storyNode,

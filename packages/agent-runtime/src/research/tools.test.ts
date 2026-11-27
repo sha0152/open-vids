@@ -864,6 +864,7 @@ describe("research results", () => {
     expect(fresh).toContain(
       "Source: “Ocean waves” · Wikimedia Commons (trusted source) · license CC BY 4.0 (attribution required; confidence high) · by Jane Doe",
     );
+    expect(fresh).toContain("Duration: 187.4 s.");
     expect(fresh).toContain(
       "Credit line: “Ocean waves” by Jane Doe, CC BY 4.0, via Wikimedia Commons",
     );

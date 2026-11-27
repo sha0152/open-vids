@@ -17,6 +17,8 @@
 //!   loop settings) and downloaded remote GIFs. Only the in-memory preview/render HTML refers to them
 //!   (`prepareAnimatedGifInputs` rewrites `<img src="x.gif">` there); the project's own HTML keeps the GIF, so
 //!   they are rebuilt on demand.
+//! - `upload-tmp` is excluded: it holds uploads still being written (the Studio server publishes them into the
+//!   project only when the bytes are complete), so a copy never inherits a partial file.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -142,6 +144,7 @@ pub fn is_excluded(rel: &Path) -> bool {
             | ".hyperframes/preview"
             | ".hyperframes/backup"
             | ".hyperframes/prepared-assets"
+            | ".hyperframes/upload-tmp"
     ) {
         return true;
     }
@@ -653,6 +656,7 @@ mod tests {
             (".hyperframes/preview/p.html", "<html>"),
             (".hyperframes/backup/b", "b"),
             (".hyperframes/prepared-assets/gif/g.webm", "w"),
+            (".hyperframes/upload-tmp/.upload-x.mp4", "u"),
             ("assets/clip.lock.os", "l"),
             ("assets/.clip.mp4.hf-transaction-abc123/part", "p"),
         ] {
@@ -661,7 +665,7 @@ mod tests {
         src
     }
 
-    const LEFT_OUT: [&str; 15] = [
+    const LEFT_OUT: [&str; 16] = [
         "renders",
         ".transcode-cache",
         ".hyperframes/agent/usage.jsonl",
@@ -676,6 +680,7 @@ mod tests {
         ".hyperframes/preview",
         ".hyperframes/backup",
         ".hyperframes/prepared-assets",
+        ".hyperframes/upload-tmp",
         "assets/clip.lock.os",
     ];
 

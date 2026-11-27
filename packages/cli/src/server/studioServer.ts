@@ -56,6 +56,7 @@ import {
   type RenderJobState,
   type BackgroundRemovalRender,
   stampProjectHfIds,
+  sweepUploadTemps,
   DEFAULT_HISTORY_ROOT,
   openProjectHistory,
   HistoryBusyError,
@@ -415,6 +416,7 @@ export function createStudioServer(options: StudioServerOptions): StudioServer {
   const studioDir = resolveDistDir();
   const runtimePath = resolveRuntimePath();
   stampProjectHfIds(projectDir);
+  sweepUploadTemps(projectDir);
   const watcher = createProjectWatcher(projectDir);
 
   // ── CLI adapter for the shared studio API ──────────────────────────────
@@ -997,17 +999,21 @@ export function createStudioServer(options: StudioServerOptions): StudioServer {
   app.all("/api/*", async (c) => {
     const url = new URL(c.req.url);
     url.pathname = url.pathname.slice(4); // Strip "/api" prefix
+    // The upload route reads the raw Node request itself (`c.env.incoming`). Wrapping that same stream in the
+    // forwarded Request would give it a second consumer, so the body is left out for that one route.
+    const streamsRawUpload = c.req.method === "POST" && /\/upload\/?$/.test(c.req.path);
     const forwardReq = new Request(url.toString(), {
       method: c.req.method,
       headers: c.req.raw.headers,
-      body: c.req.raw.body,
+      body: streamsRawUpload ? undefined : c.req.raw.body,
       // A client that disconnects aborts the request's signal; without forwarding it the routes that stop child
       // processes on abort (QA, analysis, research) never see it.
       signal: c.req.raw.signal,
       // @ts-expect-error -- Node needs duplex for streaming bodies
       duplex: "half",
     });
-    return api.fetch(forwardReq);
+    // Carry the Node request through so the upload route can stream its multipart body.
+    return api.fetch(forwardReq, c.env);
   });
 
   // Studio SPA static files

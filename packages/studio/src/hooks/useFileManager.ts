@@ -202,47 +202,71 @@ export function useFileManager({
       const fileList = Array.from(files);
       if (!pid || fileList.length === 0) return [];
 
-      const formData = new FormData();
-      for (const file of fileList) {
-        formData.append("file", file);
-      }
+      type UploadResponse = {
+        files?: string[];
+        skipped?: string[];
+        invalid?: Array<{ name: string; reason: string }>;
+        unchecked?: Array<{ name: string; reason: string }>;
+      };
+      const uploaded: string[] = [];
+      const skipped: string[] = [];
+      const invalid: Array<{ name: string; reason: string }> = [];
+      const unchecked: Array<{ name: string; reason: string }> = [];
+      let tooLarge = false;
+      let failedStatus: number | null = null;
+      let networkError = false;
 
       const qs = dir ? `?dir=${encodeURIComponent(dir)}` : "";
-      try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/upload${qs}`, {
-          method: "POST",
-          body: formData,
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.skipped?.length) {
-            showToast(t("fileManager.toast.skippedTooLarge", { names: data.skipped.join(", ") }));
+      // One file per request: the server's body limit is a per-file ceiling, so a long recording never shares
+      // its budget with the rest of the batch, and one failed file does not lose the others.
+      for (const file of fileList) {
+        const formData = new FormData();
+        formData.append("file", file);
+        try {
+          const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/upload${qs}`, {
+            method: "POST",
+            body: formData,
+          });
+          if (!res.ok) {
+            if (res.status === 413) tooLarge = true;
+            else failedStatus ??= res.status;
+            continue;
           }
-          if (data.invalid?.length) {
-            const why = data.invalid
-              .map((entry: { name: string; reason: string }) => `${entry.name} (${entry.reason})`)
-              .join(", ");
-            showToast(t("fileManager.toast.notAdded", { why }));
-          }
-          if (data.unchecked?.length) {
-            const names = data.unchecked.map((entry: { name: string }) => entry.name).join(", ");
-            showToast(
-              t("fileManager.toast.addedUnchecked", { names, reason: data.unchecked[0].reason }),
-              "info",
-            );
-          }
-          await refreshFileTree();
-          setRefreshKey((k) => k + 1);
-          return Array.isArray(data.files) ? data.files : [];
-        } else if (res.status === 413) {
-          showToast(t("fileManager.toast.uploadTooLarge"));
-        } else {
-          showToast(t("fileManager.toast.uploadFailed", { status: res.status }));
+          const data: UploadResponse = await res.json();
+          if (Array.isArray(data.files)) uploaded.push(...data.files);
+          if (Array.isArray(data.skipped)) skipped.push(...data.skipped);
+          if (Array.isArray(data.invalid)) invalid.push(...data.invalid);
+          if (Array.isArray(data.unchecked)) unchecked.push(...data.unchecked);
+        } catch {
+          networkError = true;
         }
-      } catch {
-        showToast(t("fileManager.toast.uploadNetworkError"));
       }
-      return [];
+
+      if (skipped.length) {
+        showToast(t("fileManager.toast.skippedTooLarge", { names: skipped.join(", ") }));
+      }
+      if (invalid.length) {
+        const why = invalid.map((entry) => `${entry.name} (${entry.reason})`).join(", ");
+        showToast(t("fileManager.toast.notAdded", { why }));
+      }
+      if (unchecked.length) {
+        const names = unchecked.map((entry) => entry.name).join(", ");
+        showToast(
+          t("fileManager.toast.addedUnchecked", { names, reason: unchecked[0].reason }),
+          "info",
+        );
+      }
+      if (tooLarge) showToast(t("fileManager.toast.uploadTooLarge"));
+      if (failedStatus !== null) {
+        showToast(t("fileManager.toast.uploadFailed", { status: failedStatus }));
+      }
+      if (networkError) showToast(t("fileManager.toast.uploadNetworkError"));
+
+      if (uploaded.length > 0) {
+        await refreshFileTree();
+        setRefreshKey((k) => k + 1);
+      }
+      return uploaded;
     },
     [refreshFileTree, setRefreshKey, showToast],
   );

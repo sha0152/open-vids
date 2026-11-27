@@ -2,8 +2,11 @@
 // parallel — two writers, same switch-case interface. Structural duplication
 // is load-bearing (both paths must remain testable in isolation).
 import { randomUUID } from "node:crypto";
-import type { Hono } from "hono";
+import { Busboy } from "@fastify/busboy";
+import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
+import type { Readable } from "node:stream";
 import {
   closeSync,
   existsSync,
@@ -25,7 +28,17 @@ import type { StudioApiAdapter } from "../types.js";
 import { isAudioFile } from "../helpers/mime.js";
 import { replaceFileAtomically } from "../helpers/atomicFile.js";
 import { generateWaveformCache } from "../helpers/waveform.js";
-import { validateUploadedMediaBuffer } from "../helpers/mediaValidation.js";
+import { validateUploadedMedia } from "../helpers/mediaValidation.js";
+import {
+  UploadTooLargeError,
+  maxUploadBytes,
+  publishUploadTemp,
+  sweepUploadTemps,
+  uploadTempPath,
+  writeNodeStreamToTemp,
+  writeUploadToTemp,
+  type UploadFileLike,
+} from "../helpers/uploadFiles.js";
 import {
   isSafePath,
   pinWithinProject,
@@ -2254,21 +2267,153 @@ async function foldAtomicCutFile(
 
 // ── Upload file processing ──────────────────────────────────────────────────
 
-async function processUploadedFiles(
-  formData: FormData,
-  targetDir: string,
-  projectDir: string,
-): Promise<{
+export interface UploadResults {
   uploaded: string[];
   skipped: string[];
   invalid: Array<{ name: string; reason: string }>;
   unchecked: Array<{ name: string; reason: string }>;
-}> {
-  const MAX_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB per file
-  const uploaded: string[] = [];
-  const skipped: string[] = [];
-  const invalid: Array<{ name: string; reason: string }> = [];
-  const unchecked: Array<{ name: string; reason: string }> = [];
+}
+
+export class UploadRequestError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UploadRequestError";
+  }
+}
+
+function emptyUploadResults(): UploadResults {
+  return { uploaded: [], skipped: [], invalid: [], unchecked: [] };
+}
+
+function isIncomingMessage(value: unknown): value is IncomingMessage {
+  if (typeof value !== "object" || value === null) return false;
+  if (!("pipe" in value) || !("on" in value) || !("headers" in value)) return false;
+  return (
+    typeof value.pipe === "function" &&
+    typeof value.on === "function" &&
+    typeof value.headers === "object" &&
+    value.headers !== null
+  );
+}
+
+/** The Node request behind a Hono request, when the server runs on `@hono/node-server` (the desktop sidecar). */
+function nodeIncomingMessage(c: Context): IncomingMessage | null {
+  const env: unknown = c.env;
+  if (typeof env !== "object" || env === null || !("incoming" in env)) return null;
+  return isIncomingMessage(env.incoming) ? env.incoming : null;
+}
+
+/** The request stream and its headers, which is all the multipart parser needs (an `IncomingMessage` fits). */
+export interface UploadRequestStream extends Readable {
+  headers: IncomingHttpHeaders;
+}
+
+/** Multipart framing is tiny; this keeps a body at the limit from being refused for its boundary and headers. */
+const MULTIPART_OVERHEAD = 64 * 1024;
+
+async function storeUploadedFile(
+  results: UploadResults,
+  projectDir: string,
+  targetDir: string,
+  rawName: string,
+  declaredSize: number | undefined,
+  limit: number,
+  write: (tempPath: string) => Promise<void>,
+): Promise<void> {
+  // Strip path separators — browsers may include directory components
+  const name = rawName.split("/").pop()?.split("\\").pop() ?? "";
+  if (!name || name.includes("\0") || name.includes("..")) return;
+
+  // Reject individual files that exceed the size limit before writing anything.
+  if (declaredSize !== undefined && declaredSize > limit) {
+    results.skipped.push(name);
+    return;
+  }
+
+  const destPath = resolve(targetDir, name);
+  if (!isSafePath(projectDir, destPath)) return;
+
+  // Don't overwrite — append (2), (3), etc.
+  let finalPath = destPath;
+  let finalName = name;
+  // Handle dotfiles correctly: .gitignore → ext="", base=".gitignore"
+  const dotIdx = name.indexOf(".", name.startsWith(".") ? 1 : 0);
+  const ext = dotIdx > 0 ? name.slice(dotIdx) : "";
+  const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
+  const MAX_COPY_INDEX = 10000;
+  let n = 1;
+  if (existsSync(finalPath)) {
+    n = 2;
+    while (n < MAX_COPY_INDEX && existsSync(resolve(targetDir, `${base} (${n})${ext}`))) n++;
+    if (n >= MAX_COPY_INDEX) {
+      results.skipped.push(name);
+      return;
+    }
+    finalName = `${base} (${n})${ext}`;
+    finalPath = resolve(targetDir, finalName);
+  }
+
+  // The collision suffix chooses a different path; validate that destination
+  // too, including dangling symlinks that existsSync treats as absent.
+  if (!isSafePath(projectDir, finalPath)) return;
+
+  // Stream into a staging file: a multi-gigabyte recording never sits in memory, and ffprobe can read it from
+  // disk. The staging file keeps the extension so the media check knows what to probe.
+  const tempPath = uploadTempPath(projectDir, finalName);
+  try {
+    await write(tempPath);
+  } catch (error) {
+    if (error instanceof UploadTooLargeError) {
+      results.skipped.push(name);
+      return;
+    }
+    throw error;
+  }
+
+  const validation = validateUploadedMedia(tempPath);
+  if (!validation.ok) {
+    rmSync(tempPath, { force: true });
+    results.invalid.push({ name: finalName, reason: validation.reason });
+    return;
+  }
+
+  // Reading the upload yields: another request can claim the selected name.
+  // Publishing never replaces an existing file; retry collisions without
+  // following a newly planted link or overwriting another upload.
+  let written = false;
+  while (n < MAX_COPY_INDEX && isSafePath(projectDir, finalPath)) {
+    if (publishUploadTemp(tempPath, finalPath)) {
+      written = true;
+      break;
+    }
+    n++;
+    finalName = `${base} (${n})${ext}`;
+    finalPath = resolve(targetDir, finalName);
+  }
+  if (!written) {
+    rmSync(tempPath, { force: true });
+    if (n >= MAX_COPY_INDEX) results.skipped.push(name);
+    return;
+  }
+  // Project-relative paths are POSIX-style on the wire, on Windows too.
+  const subDir = targetDir === projectDir ? "" : targetDir.slice(projectDir.length + 1);
+  const relativePath = (subDir ? join(subDir, finalName) : finalName).split(sep).join("/");
+  results.uploaded.push(relativePath);
+  if (validation.unchecked)
+    results.unchecked.push({ name: finalName, reason: validation.unchecked });
+  if (isAudioFile(finalName)) {
+    generateWaveformCache(projectDir, relativePath).catch(() => {});
+  }
+}
+
+async function processUploadedFormData(
+  formData: FormData,
+  targetDir: string,
+  projectDir: string,
+): Promise<UploadResults> {
+  const limit = maxUploadBytes();
+  const results = emptyUploadResults();
+  sweepUploadTemps(projectDir);
 
   // @types/node v25 narrows the ambient `FormData.entries()` to
   // `[string, string]` in workspaces where another dep declares an
@@ -2277,100 +2422,115 @@ async function processUploadedFiles(
   // iterator so the rest of this block keeps type-checking on every
   // bun-install layout (hoisted on Windows surfaces this; isolated on
   // Linux happens to keep v24 in scope).
-  type FileLike = {
-    readonly name: string;
-    readonly size: number;
-    arrayBuffer(): Promise<ArrayBuffer>;
-  };
-  const entries = formData.entries() as unknown as Iterable<[string, FileLike | string]>;
-
-  // Derive the subdirectory prefix from targetDir relative to projectDir
-  const subDir = targetDir === projectDir ? "" : targetDir.slice(projectDir.length + 1);
+  const entries = formData.entries() as unknown as Iterable<[string, UploadFileLike | string]>;
 
   for (const [, value] of entries) {
     if (typeof value === "string") continue;
-
-    // Strip path separators — browsers may include directory components
-    const name = value.name.split("/").pop()?.split("\\").pop() ?? "";
-    if (!name || name.includes("\0") || name.includes("..")) continue;
-
-    // Reject individual files that exceed the size limit
-    if (value.size > MAX_UPLOAD_BYTES) {
-      skipped.push(name);
-      continue;
-    }
-
-    const destPath = resolve(targetDir, name);
-    if (!isSafePath(projectDir, destPath)) continue;
-
-    // Don't overwrite — append (2), (3), etc.
-    let finalPath = destPath;
-    let finalName = name;
-    // Handle dotfiles correctly: .gitignore → ext="", base=".gitignore"
-    const dotIdx = name.indexOf(".", name.startsWith(".") ? 1 : 0);
-    const ext = dotIdx > 0 ? name.slice(dotIdx) : "";
-    const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
-    const MAX_COPY_INDEX = 10000;
-    let n = 1;
-    if (existsSync(finalPath)) {
-      n = 2;
-      while (n < MAX_COPY_INDEX && existsSync(resolve(targetDir, `${base} (${n})${ext}`))) n++;
-      if (n >= MAX_COPY_INDEX) {
-        skipped.push(name);
-        continue;
-      }
-      finalName = `${base} (${n})${ext}`;
-      finalPath = resolve(targetDir, finalName);
-    }
-
-    // The collision suffix chooses a different path; validate that destination
-    // too, including dangling symlinks that existsSync treats as absent.
-    if (!isSafePath(projectDir, finalPath)) continue;
-
-    const buffer = Buffer.from(await value.arrayBuffer());
-    const validation = validateUploadedMediaBuffer(finalName, buffer);
-    if (!validation.ok) {
-      invalid.push({ name: finalName, reason: validation.reason });
-      continue;
-    }
-
-    // Reading the upload yields: another request can claim the selected name.
-    // Only exclusive creation authorizes a write; retry collisions without
-    // following a newly planted link or overwriting another upload.
-    let written = false;
-    while (n < MAX_COPY_INDEX && isSafePath(projectDir, finalPath)) {
-      try {
-        const fd = openSync(finalPath, "wx");
-        try {
-          writeFileSync(fd, buffer);
-        } finally {
-          closeSync(fd);
-        }
-        written = true;
-        break;
-      } catch (error) {
-        if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") {
-          throw error;
-        }
-        n++;
-        finalName = `${base} (${n})${ext}`;
-        finalPath = resolve(targetDir, finalName);
-      }
-    }
-    if (!written) {
-      if (n >= MAX_COPY_INDEX) skipped.push(name);
-      continue;
-    }
-    // Project-relative paths are POSIX-style on the wire, on Windows too.
-    const relativePath = (subDir ? join(subDir, finalName) : finalName).split(sep).join("/");
-    uploaded.push(relativePath);
-    if (validation.unchecked) unchecked.push({ name: finalName, reason: validation.unchecked });
-    if (isAudioFile(finalName)) {
-      generateWaveformCache(projectDir, relativePath).catch(() => {});
-    }
+    await storeUploadedFile(
+      results,
+      projectDir,
+      targetDir,
+      value.name,
+      value.size,
+      limit,
+      (tempPath) => writeUploadToTemp(value, tempPath, limit),
+    );
   }
+  return results;
+}
 
-  return { uploaded, skipped, invalid, unchecked };
+/**
+ * Parse a multipart upload straight from the socket, so a multi-gigabyte recording never has to sit in memory
+ * as a parsed `FormData`. Only the `@hono/node-server` path (the desktop sidecar) has a raw request; tests and
+ * the Vite dev server fall back to `formData()`.
+ */
+export function processUploadedStream(
+  incoming: UploadRequestStream,
+  targetDir: string,
+  projectDir: string,
+): Promise<UploadResults> {
+  const limit = maxUploadBytes();
+  sweepUploadTemps(projectDir);
+  return new Promise((resolveResults, rejectResults) => {
+    const results = emptyUploadResults();
+    const contentType = incoming.headers["content-type"];
+    if (
+      typeof contentType !== "string" ||
+      !contentType.toLowerCase().startsWith("multipart/form-data")
+    ) {
+      rejectResults(new UploadRequestError("expected multipart/form-data"));
+      return;
+    }
+    const declared = incoming.headers["content-length"];
+    const declaredBytes = typeof declared === "string" ? Number(declared) : Number.NaN;
+    if (Number.isFinite(declaredBytes) && declaredBytes > limit + MULTIPART_OVERHEAD) {
+      rejectResults(new UploadTooLargeError());
+      return;
+    }
+
+    let chain: Promise<void> = Promise.resolve();
+    let failure: unknown = null;
+    let settled = false;
+    const fail = (error: unknown): void => {
+      if (settled) return;
+      settled = true;
+      rejectResults(error);
+    };
+    const busboy = Busboy({ headers: { ...incoming.headers, "content-type": contentType } });
+    busboy.on("file", (_field, file, filename) => {
+      chain = chain
+        .then(async () => {
+          if (failure !== null) {
+            file.resume();
+            return;
+          }
+          try {
+            await storeUploadedFile(
+              results,
+              projectDir,
+              targetDir,
+              filename,
+              undefined,
+              limit,
+              (tempPath) => writeNodeStreamToTemp(file, tempPath, limit),
+            );
+          } catch (error) {
+            failure = error;
+          } finally {
+            // Always drain: busboy never finishes while a file part is unread, including one we skipped.
+            file.resume();
+          }
+        })
+        .catch(fail);
+    });
+    busboy.on("error", fail);
+    busboy.on("finish", () => {
+      chain
+        .then(() => {
+          if (settled) return;
+          if (failure !== null) {
+            fail(failure);
+            return;
+          }
+          settled = true;
+          resolveResults(results);
+        })
+        .catch(fail);
+    });
+    incoming.on("aborted", () => fail(new Error("upload aborted")));
+    incoming.on("error", fail);
+    incoming.pipe(busboy);
+  });
+}
+
+async function processUploadedFiles(
+  c: Context,
+  targetDir: string,
+  projectDir: string,
+): Promise<UploadResults> {
+  const incoming = nodeIncomingMessage(c);
+  if (incoming) return processUploadedStream(incoming, targetDir, projectDir);
+  return processUploadedFormData(await c.req.formData(), targetDir, projectDir);
 }
 
 // ── Route registration ──────────────────────────────────────────────────────
@@ -3370,14 +3530,19 @@ export function registerFileRoutes(api: Hono, adapter: StudioApiAdapter): void {
 
   // ── Upload (binary assets via multipart form) ──
 
-  const MAX_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB per file
+  const uploadLimit = maxUploadBytes();
+  const uploadBodyLimit = bodyLimit({
+    maxSize: uploadLimit,
+    onError: (c) => c.json({ error: "payload too large" }, 413),
+  });
 
   api.post(
     "/projects/:id/upload",
-    bodyLimit({
-      maxSize: MAX_UPLOAD_BYTES,
-      onError: (c) => c.json({ error: "payload too large" }, 413),
-    }),
+    async (c, next) => {
+      // The desktop sidecar has the raw Node request: stream it instead of parsing a whole-body FormData.
+      if (nodeIncomingMessage(c)) return next();
+      return uploadBodyLimit(c, next);
+    },
     async (c) => {
       const project = await adapter.resolveProject(c.req.param("id"));
       if (!project) return c.json({ error: "not found" }, 404);
@@ -3388,8 +3553,18 @@ export function registerFileRoutes(api: Hono, adapter: StudioApiAdapter): void {
       if (!targetDir) return c.json({ error: "forbidden" }, 403);
       if (subDir && !existsSync(targetDir)) mkdirSync(targetDir, { recursive: true });
 
-      const formData = await c.req.formData();
-      const result = await processUploadedFiles(formData, targetDir, project.dir);
+      let result: UploadResults;
+      try {
+        result = await processUploadedFiles(c, targetDir, project.dir);
+      } catch (error) {
+        if (error instanceof UploadTooLargeError) {
+          return c.json({ error: "payload too large" }, 413);
+        }
+        if (error instanceof UploadRequestError) {
+          return c.json({ error: error.message }, 400);
+        }
+        throw error;
+      }
       // A new project file changes the signature (assets are part of it); the
       // file tree's own preview reload must not be served the pre-upload bundle.
       if (result.uploaded.length > 0) invalidateSignatureAfterWrite(adapter, project.dir);

@@ -862,6 +862,7 @@ export class ResearchService {
         sha256,
         originalSha256: entry.sha256,
         bytes,
+        duration: inspection.duration,
         contentType: entry.contentType,
         converted,
       });
@@ -973,6 +974,7 @@ export class ResearchService {
     sha256: string;
     originalSha256: string;
     bytes: number;
+    duration: number | null;
     contentType: string;
     converted: string | null;
   }): AssetProvenance {
@@ -1010,6 +1012,7 @@ export class ResearchService {
       sha256: input.sha256,
       originalSha256: input.originalSha256,
       bytes: input.bytes,
+      duration: input.duration,
       contentType: input.contentType,
       converted: input.converted,
       storyNode: null,

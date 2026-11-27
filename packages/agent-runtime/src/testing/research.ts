@@ -257,6 +257,7 @@ export function sampleProvenance(overrides: Partial<AssetProvenance> = {}): Asse
     sha256: "a".repeat(64),
     originalSha256: "b".repeat(64),
     bytes: 4_200_000,
+    duration: 187.4,
     contentType: "video/mp4",
     converted: "VP9/WebM → H.264/MP4",
     storyNode: null,
