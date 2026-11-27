@@ -15,6 +15,9 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # A tag push normally starts the build. Dispatch lets the same workflow be re-run for an existing tag
+  # (after a runner outage, or from a fork whose tag push did not create a run) without moving the tag.
+  workflow_dispatch:
 
 # Read-only by default; only the publish job, which creates the draft release, may write.
 permissions:
