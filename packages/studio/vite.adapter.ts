@@ -441,7 +441,11 @@ export function createViteAdapter(
                 `gpu ${capture?.browserGpuMode ?? "?"}, ` +
                 `mode ${perf.drawElement?.mode ?? capture?.captureMode ?? "?"}` +
                 (perf.drawElement?.gateReason ? `, gate ${perf.drawElement.gateReason}` : "") +
-                (perf.subTimelineWait ? `, sub-timelines ${perf.subTimelineWait}` : ""),
+                (perf.subTimelineWait ? `, sub-timelines ${perf.subTimelineWait}` : "") +
+                `, peak rss ${perf.peakRssMb} MB, heap ${perf.peakHeapUsedMb} MB` +
+                (perf.chromeMemory?.rendererRssPeakMb !== undefined
+                  ? `, chrome renderer ${perf.chromeMemory.rendererRssPeakMb} MB`
+                  : ""),
             );
           }
           if (abortController.signal.aborted) {

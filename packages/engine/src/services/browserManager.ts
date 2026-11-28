@@ -847,12 +847,16 @@ function probeNvidiaVramMb(): number | null {
 
 function getGpuMemBudgetMb(): number {
   const vram = probeNvidiaVramMb();
-  if (vram) return Math.min(vram, 16384);
+  if (vram) return Math.min(vram, 4096);
 
   const total = getSystemTotalMb();
   if (total < 4096) return 512;
   if (total <= LOW_MEMORY_TOTAL_MB_THRESHOLD) return 1024;
-  return Math.min(Math.floor(total / 2), 16384);
+  // On Apple Silicon this is unified memory, and every capture worker gets
+  // its own browser: a half-of-RAM budget let two 60 fps workers claim the
+  // whole machine. 4 GiB is enough for a 4K compositor (the HDR path already
+  // pins this) and keeps concurrent workers bounded.
+  return 4096;
 }
 
 function getLowMemoryFlags(): string[] {

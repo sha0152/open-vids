@@ -3234,6 +3234,7 @@
   "renders.settings.format": "Format",
   "renders.settings.quality": "Quality",
   "renders.settings.fps": "{fps} fps",
+  "renders.settings.fps60Note": "60 fps renders twice as many frames, so long videos use much more memory and time. Use 30 fps unless your source clips are 60 fps.",
   "renders.settings.scale.auto": "Auto",
   "renders.settings.scale.notInteger": "{base} — not an integer scale of {width}×{height}",
   "renders.settings.formatNote.mp4": "Best for general use. Smallest file, universal playback.",

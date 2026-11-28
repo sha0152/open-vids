@@ -261,6 +261,11 @@ export function RenderSettingsForm({
           }}
         />
       </FieldRow>
+      {settings.fps === 60 && (
+        <p className="m-0 pl-20 text-xs text-fg-3 text-pretty [&:lang(ru)]:pl-[100px]">
+          {t("renders.settings.fps60Note")}
+        </p>
+      )}
       <FieldRow label={t("renders.settings.format")}>
         <Select
           label={t("renders.settings.format")}

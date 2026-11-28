@@ -3234,6 +3234,7 @@
   "renders.settings.format": "Формат",
   "renders.settings.quality": "Качество",
   "renders.settings.fps": "{fps} к/с",
+  "renders.settings.fps60Note": "60 fps рендерит вдвое больше кадров, поэтому длинные видео требуют намного больше памяти и времени. Используйте 30 fps, если исходные клипы не сняты в 60 fps.",
   "renders.settings.scale.auto": "Авто",
   "renders.settings.scale.notInteger": "{base} — не кратно {width}×{height}",
   "renders.settings.formatNote.mp4": "Подходит для большинства задач. Самый маленький файл, воспроизводится везде.",
