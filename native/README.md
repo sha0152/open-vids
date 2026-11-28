@@ -49,11 +49,13 @@ publishes its path as `OPENVIDS_NATIVE_ENGINE`. Override that variable to use a
 different build.
 
 Requirements:
+
 - FFmpeg and ffprobe on `PATH` (the desktop app can point at its managed copy
   with `OPENVIDS_FFMPEG` / `OPENVIDS_FFPROBE`).
 - A Metal, D3D12 or Vulkan adapter for the GPU path.
 
 Environment:
+
 - `OPENVIDS_FFMPEG`, `OPENVIDS_FFPROBE`
 - `OPENVIDS_NATIVE_ENCODER` (for example `h264_videotoolbox`)
 
@@ -78,12 +80,33 @@ when no GPU adapter exists.
   "background": "#000000",
   "layers": [
     { "id": "bg", "start": 0, "duration": 720, "type": "color", "color": "#101020" },
-    { "id": "a-roll", "start": 0, "duration": 12, "type": "video", "path": "assets/a.mp4", "in": 4.5 },
-    { "id": "logo", "start": 0, "duration": 720, "type": "image", "path": "assets/logo.png", "transform": { "x": 640, "y": -360, "scale_x": 0.4, "scale_y": 0.4 } },
     {
-      "id": "title", "start": 0.2, "duration": 5, "type": "text",
-      "text": "A long-form story", "font": "assets/Geist-Bold.ttf",
-      "size": 72, "color": "#ffffff", "max_width": 1200, "align": "center",
+      "id": "a-roll",
+      "start": 0,
+      "duration": 12,
+      "type": "video",
+      "path": "assets/a.mp4",
+      "in": 4.5
+    },
+    {
+      "id": "logo",
+      "start": 0,
+      "duration": 720,
+      "type": "image",
+      "path": "assets/logo.png",
+      "transform": { "x": 640, "y": -360, "scale_x": 0.4, "scale_y": 0.4 }
+    },
+    {
+      "id": "title",
+      "start": 0.2,
+      "duration": 5,
+      "type": "text",
+      "text": "A long-form story",
+      "font": "assets/Geist-Bold.ttf",
+      "size": 72,
+      "color": "#ffffff",
+      "max_width": 1200,
+      "align": "center",
       "keyframes": [
         { "time": 0, "opacity": 0, "transform": { "y": 24 } },
         { "time": 0.5, "opacity": 1, "transform": { "y": 0 }, "easing": "ease_out" }
