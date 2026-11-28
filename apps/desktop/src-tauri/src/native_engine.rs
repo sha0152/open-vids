@@ -60,12 +60,12 @@ mod tests {
     fn an_explicit_environment_binary_wins_when_it_exists() {
         let dir = std::env::temp_dir().join(format!("openvids-native-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let binary = dir.join("engine");
-        std::fs::write(&binary, "binary").unwrap();
+        let engine = dir.join("engine");
+        std::fs::write(&engine, "binary").unwrap();
         // The environment is process-wide; this test only reads a path that
         // cannot collide with the dev fallback and restores it afterwards.
-        std::env::set_var("OPENVIDS_NATIVE_ENGINE", &binary);
-        assert_eq!(binary(), Some(binary.clone()));
+        std::env::set_var("OPENVIDS_NATIVE_ENGINE", &engine);
+        assert_eq!(binary(), Some(engine.clone()));
         std::env::remove_var("OPENVIDS_NATIVE_ENGINE");
         std::fs::remove_dir_all(&dir).unwrap();
     }
