@@ -749,17 +749,23 @@ function main() {
   // ── 4c. The native renderer ───────────────────────────────────────────────
   const nativeName = nativeFileName();
   const nativeSource = join(REPO_ROOT, "native", "engine", "target", "release", nativeName);
-  if (!existsSync(nativeSource)) {
+  const nativeStaged = existsSync(nativeSource);
+  if (nativeStaged) {
+    mkdirSync(NATIVE_DIR, { recursive: true });
+    cpSync(nativeSource, join(NATIVE_DIR, nativeName), { dereference: true });
+    if (process.platform !== "win32") {
+      chmodSync(join(NATIVE_DIR, nativeName), 0o755);
+    }
+    log(`staged native renderer from ${nativeSource}`);
+  } else if (process.env.OPENVIDS_STAGE_ALLOW_MISSING_NATIVE === "1") {
+    // The Windows check job runs `cargo check`, not a release build; it still
+    // exercises the rest of the staged runtime.
+    log(`native renderer not built; leaving it out for this check run`);
+  } else {
     fail(
       `native renderer not built at ${nativeSource}: run \`bun run native:build\` before staging`,
     );
   }
-  mkdirSync(NATIVE_DIR, { recursive: true });
-  cpSync(nativeSource, join(NATIVE_DIR, nativeName), { dereference: true });
-  if (process.platform !== "win32") {
-    chmodSync(join(NATIVE_DIR, nativeName), 0o755);
-  }
-  log(`staged native renderer from ${nativeSource}`);
 
   // The launcher the app spawns instead of `cli.js` directly. See its header for
   // why the parent-death watch has to live in the child.
@@ -786,7 +792,7 @@ function main() {
         cli: join("hyperframes", "cli.js"),
         studioIndex: join("hyperframes", "studio", "index.html"),
         agentRuntime: agentRuntimeStaged ? "agent-runtime" : null,
-        nativeEngine: join("native", nativeName),
+        nativeEngine: nativeStaged ? join("native", nativeName) : null,
         version: cliPkg.version,
       },
       null,

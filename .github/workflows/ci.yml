@@ -89,6 +89,8 @@ jobs:
 
       - name: Stage desktop runtime (Windows)
         if: runner.os == 'Windows'
+        env:
+          OPENVIDS_STAGE_ALLOW_MISSING_NATIVE: "1"
         run: |
           set -euo pipefail
           bun run desktop:stage
