@@ -83,6 +83,7 @@ bunx oxfmt --check <files> # Check formatting
 ### Directories
 
 - `apps/desktop`: Tauri 2 desktop shell wrapping the loopback Studio editor (macOS + Windows; see "Windows notes" above and `apps/desktop/README.md` for frame, teardown, FFmpeg and installer details).
+- `native/engine`: standalone Rust renderer for new native projects (`openvids-render-native`): versioned scene JSON, bounded frame loop, wgpu compositor (Metal/D3D12/Vulkan), FFmpeg decode/encode and audio mux. Not wired to Studio yet; HTML projects stay on the browser renderer.
 - `registry/`: Built-in blocks, components, and templates library.
 - `locales/`: UI strings (`en.json` source of truth, `index.json` language list). New user-facing text is added as a key there and rendered through `t()` (Studio `src/i18n`, home page `i18n.js`); check with `bun run locales:check`.
 - `skills/` + `skills-manifest.json`: Agent skills for composition workflows and authoring.

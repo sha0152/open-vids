@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "width": 1280,
+  "height": 720,
+  "fps": 30,
+  "duration": 3.0,
+  "background": "#0b1020",
+  "layers": [
+    {
+      "id": "background",
+      "start": 0,
+      "duration": 3.0,
+      "type": "color",
+      "color": "#0b1020"
+    },
+    {
+      "id": "panel",
+      "start": 0.25,
+      "duration": 2.5,
+      "opacity": 0.85,
+      "type": "color",
+      "color": "#1f6feb",
+      "transform": { "x": 0, "y": 0, "scale_x": 0.6, "scale_y": 0.45 }
+    },
+    {
+      "id": "footer",
+      "start": 0.5,
+      "duration": 2.0,
+      "type": "color",
+      "color": "#f0b429",
+      "transform": { "x": 0, "y": 260, "scale_x": 0.9, "scale_y": 0.08 }
+    }
+  ]
+}
