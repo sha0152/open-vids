@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   calculateOptimalWorkers,
   computeWorkerSizing,
@@ -9,6 +9,7 @@ import {
   formatWorkerFailure,
   isFfmpegInfrastructureFailure,
   isPoolFatalWorkerFailure,
+  resolveParallelSessionInitTimeoutMs,
   selectVerifySampleIndicesForTask,
   selectWorkerDiagnostics,
   shouldDisableBrowserPoolForParallelWorker,
@@ -46,6 +47,67 @@ describe("parallel worker phase deadline", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("parallel session init deadline", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("exceeds page load plus player readiness so a slow init is not killed early", () => {
+    expect(
+      resolveParallelSessionInitTimeoutMs({
+        enabled: true,
+        phaseTimeoutMs: 30_000,
+        pageNavigationTimeoutMs: 60_000,
+        playerReadyTimeoutMs: 45_000,
+      }),
+    ).toBeGreaterThan(60_000 + 45_000);
+  });
+
+  it("defaults to four minutes for a cold, tween-heavy composition", () => {
+    expect(
+      resolveParallelSessionInitTimeoutMs({
+        enabled: true,
+        phaseTimeoutMs: 30_000,
+        pageNavigationTimeoutMs: 60_000,
+        playerReadyTimeoutMs: 45_000,
+      }),
+    ).toBe(240_000);
+  });
+
+  it("honors the env override and disables on 0", () => {
+    vi.stubEnv("HF_DE_PARALLEL_SESSION_INIT_TIMEOUT_MS", "240000");
+    expect(
+      resolveParallelSessionInitTimeoutMs({
+        enabled: true,
+        phaseTimeoutMs: 30_000,
+        pageNavigationTimeoutMs: 60_000,
+        playerReadyTimeoutMs: 45_000,
+      }),
+    ).toBe(240_000);
+
+    vi.stubEnv("HF_DE_PARALLEL_SESSION_INIT_TIMEOUT_MS", "0");
+    expect(
+      resolveParallelSessionInitTimeoutMs({
+        enabled: true,
+        phaseTimeoutMs: 30_000,
+        pageNavigationTimeoutMs: 60_000,
+        playerReadyTimeoutMs: 45_000,
+      }),
+    ).toBe(0);
+  });
+
+  it("stays disabled when the worker has no deadline", () => {
+    expect(
+      resolveParallelSessionInitTimeoutMs({
+        enabled: false,
+        phaseTimeoutMs: 0,
+        pageNavigationTimeoutMs: 60_000,
+        playerReadyTimeoutMs: 45_000,
+      }),
+    ).toBe(0);
   });
 });
 

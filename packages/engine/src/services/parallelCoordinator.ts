@@ -551,6 +551,36 @@ function resolveParallelWorkerTimeoutMs(enabled: boolean): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 30_000;
 }
 
+/**
+ * Session init runs page.goto (bounded by pageNavigationTimeout) and then
+ * waits for the player and sub-composition timelines (bounded by
+ * playerReadyTimeout). A 30 s deadline is shorter than either allowed wait, so
+ * a cold or tween-heavy composition can be killed while it is still loading —
+ * then the whole render falls back to screenshot capture. Keep this phase
+ * above those bounded waits.
+ */
+export function resolveParallelSessionInitTimeoutMs(args: {
+  enabled: boolean;
+  phaseTimeoutMs: number;
+  pageNavigationTimeoutMs: number;
+  playerReadyTimeoutMs: number;
+}): number {
+  if (!args.enabled) return 0;
+  const raw = process.env.HF_DE_PARALLEL_SESSION_INIT_TIMEOUT_MS;
+  if (raw === "0") return 0;
+  const parsed = raw ? Number(raw) : Number.NaN;
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  // The screenshot branch can wait pageNavigationTimeout, then playerReadyTimeout
+  // for __hf readiness and again for sub-composition timelines, before the
+  // drawElement self-verify and static dedup run. Four minutes covers those
+  // bounded waits plus init work; a truly wedged session still fails here.
+  return Math.max(
+    240_000,
+    args.phaseTimeoutMs,
+    args.pageNavigationTimeoutMs + 2 * args.playerReadyTimeoutMs + 60_000,
+  );
+}
+
 async function captureFrameRange(
   session: CaptureSession,
   task: WorkerTask,
@@ -851,9 +881,15 @@ async function executeWorkerTask(
   const workerConfig: Partial<EngineConfig> | undefined = needsSeparateBrowsers
     ? { ...config, enableBrowserPool: false }
     : config;
-  const phaseTimeoutMs = resolveParallelWorkerTimeoutMs(
-    Boolean(parallel && onFrameBuffer && workerConfig?.useDrawElement),
-  );
+  const drawElementStreaming = Boolean(parallel && onFrameBuffer && workerConfig?.useDrawElement);
+  const phaseTimeoutMs = resolveParallelWorkerTimeoutMs(drawElementStreaming);
+  const sessionInitTimeoutMs = resolveParallelSessionInitTimeoutMs({
+    enabled: drawElementStreaming,
+    phaseTimeoutMs,
+    pageNavigationTimeoutMs:
+      workerConfig?.pageNavigationTimeout ?? DEFAULT_CONFIG.pageNavigationTimeout,
+    playerReadyTimeoutMs: workerConfig?.playerReadyTimeout ?? DEFAULT_CONFIG.playerReadyTimeout,
+  });
   let browserVersion = "unknown";
   let canvasDrawElement: boolean | "unknown" = "unknown";
   let gpuBackend = "unknown";
@@ -870,10 +906,14 @@ async function executeWorkerTask(
     canvasDrawElement,
     gpuBackend,
   });
-  const runPhase = <T>(phase: ParallelWorkerPhase, operation: () => Promise<T>): Promise<T> => {
+  const runPhase = <T>(
+    phase: ParallelWorkerPhase,
+    operation: () => Promise<T>,
+    timeoutMs = phaseTimeoutMs,
+  ): Promise<T> => {
     const diagnostic = diagnosticFor(phase);
     onWorkerPhase?.(diagnostic);
-    return withParallelWorkerDeadline(operation(), diagnostic, phaseTimeoutMs, signal);
+    return withParallelWorkerDeadline(operation(), diagnostic, timeoutMs, signal);
   };
 
   try {
@@ -912,13 +952,17 @@ async function executeWorkerTask(
       "browser_probe",
       async () => (await activeSession.browser?.version?.().catch(() => "unknown")) ?? "unknown",
     );
-    await runPhase("session_init", async () => {
-      // Worker-0-only SwiftShader assertion — see `shouldVerifyWorkerGpu` and #955.
-      if (shouldVerifyWorkerGpu(task.workerId, workerConfig)) {
-        await assertSwiftShader(activeSession.page, readWebGlVendorInfoFromCanvas);
-      }
-      await initializeSession(activeSession);
-    });
+    await runPhase(
+      "session_init",
+      async () => {
+        // Worker-0-only SwiftShader assertion — see `shouldVerifyWorkerGpu` and #955.
+        if (shouldVerifyWorkerGpu(task.workerId, workerConfig)) {
+          await assertSwiftShader(activeSession.page, readWebGlVendorInfoFromCanvas);
+        }
+        await initializeSession(activeSession);
+      },
+      sessionInitTimeoutMs,
+    );
     canvasDrawElement = activeSession.captureMode === "drawelement";
     gpuBackend = activeSession.gpuRenderer ?? "unknown";
     logParDebug(
