@@ -25,6 +25,19 @@ describe("pollSubCompositionTimelines fail-fast", () => {
     expect((page.evaluate as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2);
   });
 
+  it("awaits only sub-composition hosts, never the entry root", async () => {
+    const expressions: string[] = [];
+    const page = makeMockPage((expr) => {
+      expressions.push(expr);
+      return expr.includes("__hfForceTimelineRebind") ? undefined : false;
+    });
+    await pollSubCompositionTimelines(page, 40, 10, () => []);
+
+    const poll = expressions.find((expr) => expr.includes("querySelectorAll"));
+    expect(poll).toContain("[data-composition-src][data-composition-id]");
+    expect(poll).not.toContain('querySelectorAll("[data-composition-id]")');
+  });
+
   it("bails after the grace window when a script resource failed to load", async () => {
     const page = makeMockPage((expr) =>
       expr.includes("__hfForceTimelineRebind") ? undefined : false,

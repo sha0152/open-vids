@@ -438,7 +438,10 @@ export function createViteAdapter(
               `[Studio] render perf: ${perf.totalElapsedMs} ms, ${perf.totalFrames} frames, ` +
                 `${perf.workers} worker(s), capture ${perf.stages.captureMs} ms, ` +
                 `encode ${perf.stages.encodeMs} ms, extract ${perf.stages.videoExtractMs} ms, ` +
-                `gpu ${capture?.browserGpuMode ?? "?"}, mode ${capture?.captureMode ?? "?"}`,
+                `gpu ${capture?.browserGpuMode ?? "?"}, ` +
+                `mode ${perf.drawElement?.mode ?? capture?.captureMode ?? "?"}` +
+                (perf.drawElement?.gateReason ? `, gate ${perf.drawElement.gateReason}` : "") +
+                (perf.subTimelineWait ? `, sub-timelines ${perf.subTimelineWait}` : ""),
             );
           }
           if (abortController.signal.aborted) {

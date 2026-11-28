@@ -1742,8 +1742,15 @@ export async function pollSubCompositionTimelines(
   // compositions driven purely by CSS animations / rAF (the render-compat
   // contract) never register window.__timelines[id], and without the opt-out
   // they stall here for the full playerReadyTimeout (45 s) on every render.
+  // Only hosts that mount a sub-composition (`data-composition-src`) are
+  // awaited. The entry composition's own root also carries a
+  // `data-composition-id`, and its readiness is already covered by
+  // `pollHfReady`; treating it as a sub-composition made every single-file
+  // render whose root id differs from its `window.__timelines` key burn the
+  // full playerReadyTimeout.
+  const SUB_COMPOSITION_HOSTS = "[data-composition-src][data-composition-id]";
   const expression = `(function() {
-    var hosts = document.querySelectorAll("[data-composition-id]");
+    var hosts = document.querySelectorAll("${SUB_COMPOSITION_HOSTS}");
     if (hosts.length === 0) return true;
     var timelines = window.__timelines || {};
     for (var i = 0; i < hosts.length; i++) {
@@ -1796,7 +1803,7 @@ export async function pollSubCompositionTimelines(
   // with multiple sub-compositions only named the failed script URL(s), not
   // which composition(s) it was still waiting on (review).
   const evaluated = await page.evaluate(`(function() {
-    var hosts = document.querySelectorAll("[data-composition-id]");
+    var hosts = document.querySelectorAll("${SUB_COMPOSITION_HOSTS}");
     var timelines = window.__timelines || {};
     var m = [];
     for (var i = 0; i < hosts.length; i++) {
