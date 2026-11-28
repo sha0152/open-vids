@@ -40,6 +40,7 @@ const producerState = vi.hoisted(() => ({
   ): Promise<void> => Promise.resolve(),
 }));
 vi.mock("@hyperframes/producer", () => ({
+  resolveConfig: () => ({}),
   createRenderJob: (opts: Record<string, unknown>) => ({ ...opts, perfSummary: undefined }),
   executeRenderJob: (...args: Parameters<typeof producerState.executeRenderJob>) =>
     producerState.executeRenderJob(...args),
