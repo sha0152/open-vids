@@ -43,7 +43,9 @@ jobs:
       - name: Cache Rust
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: "apps/desktop/src-tauri -> target"
+          workspaces: |
+            apps/desktop/src-tauri -> target
+            native/engine -> target
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -61,6 +63,9 @@ jobs:
 
       - name: Build workspace packages
         run: bun run --cwd apps/desktop build:hyperframes
+
+      - name: Build the native renderer
+        run: bun run --cwd apps/desktop build:native
 
       - name: Stage the runtime
         run: bun run --cwd apps/desktop stage
