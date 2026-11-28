@@ -56,6 +56,7 @@ import {
   resolveDeShortBand,
   shouldClampDefaultDrawElement,
   shouldPreferParallelDrawElement,
+  resolveDeParallelWorkerCount,
   shouldPreferSingleWorkerDrawElement,
   isCaptureParallelStreamRouterEnabled,
   shouldSegmentCapture,
@@ -2966,7 +2967,7 @@ describe("shouldPreferParallelDrawElement (DE parallel router)", () => {
     routerEnabled: true,
     parallelStreamingAvailable: true,
     totalMemoryMb: 32768,
-    minMemoryMb: 24576,
+    minMemoryMb: 12288,
   };
 
   it("routes an auto-resolved multi-worker render for an eligible long comp", () => {
@@ -2983,12 +2984,17 @@ describe("shouldPreferParallelDrawElement (DE parallel router)", () => {
     ).toBe(false);
   });
 
-  it("withholds the parallel bet below the RAM floor (16 GB black-slab report)", () => {
-    expect(shouldPreferParallelDrawElement({ ...eligible, totalMemoryMb: 16384 })).toBe(false);
+  it("withholds the parallel bet below the RAM floor", () => {
+    expect(shouldPreferParallelDrawElement({ ...eligible, totalMemoryMb: 8192 })).toBe(false);
+  });
+
+  it("routes a 16 GB host, which the worker-count picker pins to 2 workers", () => {
+    expect(shouldPreferParallelDrawElement({ ...eligible, totalMemoryMb: 16384 })).toBe(true);
+    expect(resolveDeParallelWorkerCount(16384)).toBe(2);
   });
 
   it("routes exactly at the RAM floor", () => {
-    expect(shouldPreferParallelDrawElement({ ...eligible, totalMemoryMb: 24576 })).toBe(true);
+    expect(shouldPreferParallelDrawElement({ ...eligible, totalMemoryMb: 12288 })).toBe(true);
   });
 
   it("minMemoryMb <= 0 disables the RAM guard", () => {
@@ -3053,6 +3059,25 @@ describe("shouldPreferParallelDrawElement (DE parallel router)", () => {
 
   it("is a no-op when workers already resolved to 1", () => {
     expect(shouldPreferParallelDrawElement({ ...eligible, workerCount: 1 })).toBe(false);
+  });
+});
+
+describe("resolveDeParallelWorkerCount", () => {
+  it("pins 3 workers at 24 GB and above", () => {
+    expect(resolveDeParallelWorkerCount(24576, {})).toBe(3);
+    expect(resolveDeParallelWorkerCount(32768, {})).toBe(3);
+  });
+
+  it("pins 2 workers on the 16 GB class", () => {
+    expect(resolveDeParallelWorkerCount(16384, {})).toBe(2);
+    expect(resolveDeParallelWorkerCount(12288, {})).toBe(2);
+  });
+
+  it("honors HF_DE_PARALLEL_WORKERS between 2 and 3", () => {
+    expect(resolveDeParallelWorkerCount(16384, { HF_DE_PARALLEL_WORKERS: "3" })).toBe(3);
+    expect(resolveDeParallelWorkerCount(32768, { HF_DE_PARALLEL_WORKERS: "2" })).toBe(2);
+    expect(resolveDeParallelWorkerCount(32768, { HF_DE_PARALLEL_WORKERS: "9" })).toBe(3);
+    expect(resolveDeParallelWorkerCount(32768, { HF_DE_PARALLEL_WORKERS: "1" })).toBe(3);
   });
 });
 

@@ -29,6 +29,7 @@ import type { RegistryItem } from "@hyperframes/core/registry";
 import type { BundleOptions } from "@hyperframes/core/compiler";
 import type { inspectWebsiteViaCli, recordWebsiteViaCli } from "../cli/src/server/siteAdapter";
 import type { captureFramesViaCli } from "../cli/src/server/framesAdapter";
+import { resolveRenderAcceleration } from "../cli/src/server/renderAcceleration";
 import { createRetryingModuleLoader, ensureProducerDist } from "./vite.producer";
 import { createStudioDevRenderBodyScripts } from "./vite.studioMotion";
 import { generateThumbnail, findSystemChrome } from "./vite.browser";
@@ -385,7 +386,13 @@ export function createViteAdapter(
             const systemChrome = findSystemChrome();
             if (systemChrome) process.env.PRODUCER_HEADLESS_SHELL_PATH = systemChrome;
           }
-          const { createRenderJob, executeRenderJob } = await getProducerModule();
+          const { createRenderJob, executeRenderJob, resolveConfig } = await getProducerModule();
+          const acceleration = resolveRenderAcceleration();
+          const producerConfig = resolveConfig({
+            browserGpuMode: acceleration.browserGpuMode,
+            extractCacheDir: acceleration.extractCacheDir,
+            extractCacheMaxBytes: acceleration.extractCacheMaxBytes,
+          });
           const renderBodyScripts = createStudioDevRenderBodyScripts(opts.project.dir);
           const job = createRenderJob({
             fps: opts.fps,
@@ -393,6 +400,8 @@ export function createViteAdapter(
             format: opts.format,
             ...(renderBodyScripts.length > 0 ? { renderBodyScripts } : {}),
             outputResolution: opts.outputResolution,
+            producerConfig,
+            useGpu: acceleration.useGpu,
             ...(opts.composition ? { entryFile: opts.composition } : {}),
             ...(opts.variables ? { variables: opts.variables } : {}),
           });
@@ -407,6 +416,16 @@ export function createViteAdapter(
             onProgress,
             abortController.signal,
           );
+          const perf = job.perfSummary;
+          if (perf) {
+            const capture = perf.observability?.capture;
+            console.log(
+              `[Studio] render perf: ${perf.totalElapsedMs} ms, ${perf.totalFrames} frames, ` +
+                `${perf.workers} worker(s), capture ${perf.stages.captureMs} ms, ` +
+                `encode ${perf.stages.encodeMs} ms, extract ${perf.stages.videoExtractMs} ms, ` +
+                `gpu ${capture?.browserGpuMode ?? "?"}, mode ${capture?.captureMode ?? "?"}`,
+            );
+          }
           if (abortController.signal.aborted) {
             // Cancel landed just as the render finished: honor the cancel the
             // route already reported instead of resurrecting a completed job.

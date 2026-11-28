@@ -33,6 +33,7 @@ import { isDevMode } from "../utils/env.js";
 import { runRenderSetupWorker } from "../utils/cancellableProcess.js";
 import type { ProjectLintResult } from "@hyperframes/lint";
 import { resolveRenderBrowser } from "../browser/preflight.js";
+import { resolveRenderAcceleration } from "./renderAcceleration.js";
 import {
   createStudioManualEditsRenderBodyScript,
   createStudioApi,
@@ -594,11 +595,17 @@ export function createStudioServer(options: StudioServerOptions): StudioServer {
           }
         };
         try {
-          const { createRenderJob, executeRenderJob } = await loadStudioProducer();
+          const { createRenderJob, executeRenderJob, resolveConfig } = await loadStudioProducer();
           const browser = await resolveRenderBrowser(abortController.signal);
           if (!process.env.PRODUCER_HEADLESS_SHELL_PATH) {
             process.env.PRODUCER_HEADLESS_SHELL_PATH = browser.executablePath;
           }
+          const acceleration = resolveRenderAcceleration();
+          const producerConfig = resolveConfig({
+            browserGpuMode: acceleration.browserGpuMode,
+            extractCacheDir: acceleration.extractCacheDir,
+            extractCacheMaxBytes: acceleration.extractCacheMaxBytes,
+          });
 
           const manifestContent = readStudioManualEditManifestContent(opts.project.dir);
           const manualEditsRenderScript = createStudioManualEditsRenderBodyScript(manifestContent);
@@ -609,6 +616,8 @@ export function createStudioServer(options: StudioServerOptions): StudioServer {
             quality: opts.quality as "draft" | "standard" | "high",
             format: opts.format,
             outputResolution: opts.outputResolution,
+            producerConfig,
+            useGpu: acceleration.useGpu,
             ...(manualEditsRenderScript ? { renderBodyScripts: [manualEditsRenderScript] } : {}),
             ...(opts.composition ? { entryFile: opts.composition } : {}),
             ...(opts.variables ? { variables: opts.variables } : {}),
@@ -624,6 +633,16 @@ export function createStudioServer(options: StudioServerOptions): StudioServer {
             onProgress,
             abortController.signal,
           );
+          const perf = job.perfSummary;
+          if (perf) {
+            const capture = perf.observability?.capture;
+            console.log(
+              `[Studio] render perf: ${perf.totalElapsedMs} ms, ${perf.totalFrames} frames, ` +
+                `${perf.workers} worker(s), capture ${perf.stages.captureMs} ms, ` +
+                `encode ${perf.stages.encodeMs} ms, extract ${perf.stages.videoExtractMs} ms, ` +
+                `gpu ${capture?.browserGpuMode ?? "?"}, mode ${capture?.captureMode ?? "?"}`,
+            );
+          }
           if (abortController.signal.aborted) {
             // Cancel landed just as the render finished: honor the cancel the
             // route already reported instead of resurrecting a completed job.

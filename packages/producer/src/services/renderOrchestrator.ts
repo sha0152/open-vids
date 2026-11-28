@@ -2332,14 +2332,33 @@ export function shouldPreferParallelDrawElement(args: {
     !args.supersampling &&
     !args.probeDeGated &&
     !args.experimentalParallelDeOptIn &&
-    // RAM floor: routed parallel DE runs 3 concurrent hardware-GPU Chrome
-    // instances. On a 16 GB machine that produced vertical black slabs in the
-    // final MP4 (wild report, CLI 0.7.52) — compositor tiles evicted under
-    // GPU/memory pressure, and sampled self-verify can miss partial-frame
-    // damage. Single-worker DE (the inversion) stays available below the
-    // floor; only the parallel bet is withheld.
+    // RAM floor: routed parallel DE runs concurrent hardware-GPU Chrome
+    // instances. The 16 GB black-slab report was the 3-worker configuration;
+    // below 24 GB the router now pins 2 workers (see
+    // resolveDeParallelWorkerCount), which keeps compositor pressure down
+    // while still overlapping capture. Single-worker DE (the inversion) stays
+    // available below the floor; only the parallel bet is withheld.
     (args.minMemoryMb <= 0 || args.totalMemoryMb >= args.minMemoryMb)
   );
+}
+
+/**
+ * How many workers the verified parallel drawElement path pins.
+ *
+ * 3 workers need the 24 GB headroom the router's safety floor was measured
+ * on. A 16 GB machine gets 2: still enough to overlap capture, without the
+ * 3-concurrent-GPU-compositor pressure behind the 16 GB black-slab report.
+ * The runtime self-verification and screenshot fallback remain in force, so
+ * a bad frame is caught and the render re-runs rather than shipping.
+ */
+export function resolveDeParallelWorkerCount(
+  totalMemoryMb: number,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
+  const raw = env.HF_DE_PARALLEL_WORKERS?.trim();
+  const requested = raw ? Number(raw) : Number.NaN;
+  if (Number.isInteger(requested) && requested >= 2) return Math.min(3, requested);
+  return totalMemoryMb >= 24576 ? 3 : 2;
 }
 
 /**
@@ -3808,17 +3827,20 @@ async function executeRenderPipeline(input: {
     const deParallelMinFrames = Number.isFinite(deParallelMinFramesNum)
       ? deParallelMinFramesNum
       : 700;
-    // RAM floor default 24 GB: the wild black-slab report was a 16 GB
-    // machine; every clean routed cohort in diagnostics so far is >=24 GB.
-    // HF_DE_PARALLEL_MIN_MEM_MB overrides (0 disables the guard).
+    // RAM floor default 12 GB: the 16 GB black-slab report was the 3-worker
+    // configuration, so below 24 GB the router pins 2 workers instead (see
+    // resolveDeParallelWorkerCount). HF_DE_PARALLEL_MIN_MEM_MB overrides
+    // (0 disables the guard).
+    const totalMemoryMb = Math.round(totalmem() / (1024 * 1024));
     const deParallelMinMemRaw = process.env.HF_DE_PARALLEL_MIN_MEM_MB;
     const deParallelMinMemNum =
       deParallelMinMemRaw === undefined || deParallelMinMemRaw.trim() === ""
-        ? 24576
+        ? 12288
         : Number(deParallelMinMemRaw);
     const deParallelMinMemoryMb = Number.isFinite(deParallelMinMemNum)
       ? deParallelMinMemNum
-      : 24576;
+      : 12288;
+    const deParallelWorkerCount = resolveDeParallelWorkerCount(totalMemoryMb);
     const deParallelRouterEligible = shouldPreferParallelDrawElement({
       workerCount: WOULD_RESOLVE_MULTI_WORKER,
       requestedWorkers: job.config.workers,
@@ -3838,17 +3860,17 @@ async function executeRenderPipeline(input: {
         process.env.PRODUCER_EXPERIMENTAL_FAST_CAPTURE === "true" ||
         process.env.HF_DE_PARALLEL_STREAM === "true",
       routerEnabled: deParallelRouterEnabled,
-      // Router pins 3 workers for the streaming path; don't pin when a
+      // Router pins the streaming path's worker count; don't pin when a
       // streaming gate (config, format, or the opt-in duration cap) would turn
       // that path off.
       parallelStreamingAvailable: shouldUseStreamingEncode(
         cfg,
         outputFormat,
-        3,
+        deParallelWorkerCount,
         job.duration,
         true,
       ),
-      totalMemoryMb: Math.round(totalmem() / (1024 * 1024)),
+      totalMemoryMb,
       minMemoryMb: deParallelMinMemoryMb,
     });
     // Declared ahead of resolution (assigned below, after calibration) so
@@ -3992,27 +4014,22 @@ async function executeRenderPipeline(input: {
     // Router takes priority over the single-worker inversion when both would
     // fire — its higher frame threshold means this only ever picks up long-
     // tail comps the inversion's own benchmark didn't cover (see
-    // shouldPreferParallelDrawElement). Pins to a fixed worker count exactly
-    // like the inversion pins to 1 — calibration is skipped for both (see
-    // the capture_calibration gate above), so this deliberately overrides
-    // whatever a calibrated resolution would have chosen (e.g. 2, on a
-    // resource-constrained host): the benchmark validated par3 specifically,
-    // not "whatever calibration picks above 1", and the self-verify retry is
-    // the safety net if 3 workers tips a given host over.
+    // shouldPreferParallelDrawElement). Pins to a fixed, host-RAM-derived
+    // worker count exactly like the inversion pins to 1 — calibration is
+    // skipped for both (see the capture_calibration gate above), so this
+    // deliberately overrides whatever a calibrated resolution would have
+    // chosen: the benchmark validated par3 on >=24 GB and par2 on the 16 GB
+    // class, not "whatever calibration picks above 1", and the self-verify
+    // retry is the safety net if the pin tips a given host over.
     if (deParallelRouterEligible && workerCount > 1) {
       deParallelRouter = "routed";
-      // Fixed at 3, not calibration-derived: the benchmark validated exactly
-      // this worker count (par3 beat par2 consistently; W4/W5 unmeasured for
-      // this path), same shape as the single-worker inversion pinning to a
-      // fixed 1 rather than a calibrated count.
-      const ROUTER_WORKER_COUNT = 3;
       log.info(
         "[Render] Fast capture: verified parallel drawElement streaming preferred over " +
           `single-worker inversion (${totalFrames} frames >= ${deParallelMinFrames}; ` +
-          "benchmark-validated at 3 workers, pinned regardless of calibration). " +
-          "Set HF_DE_PARALLEL_ROUTER=false or --workers N to override.",
+          `pinned at ${deParallelWorkerCount} workers, regardless of calibration). ` +
+          "Set HF_DE_PARALLEL_ROUTER=false, HF_DE_PARALLEL_WORKERS=N or --workers N to override.",
       );
-      workerCount = ROUTER_WORKER_COUNT;
+      workerCount = deParallelWorkerCount;
       deParallelStreamForced = true;
     } else if (deInversionEligible && workerCount > 1) {
       deWorkerInversion = "inverted";
@@ -4031,8 +4048,8 @@ async function executeRenderPipeline(input: {
       // Recorded here (not just in the success-path perfSummary) so a hard
       // failure while routed/inverted still tells us what worker count the
       // resolver would have used absent the experiment — the DE-router pin
-      // to 3 workers regardless of calibration is the leading suspect for
-      // any resource-pressure failure unique to this cohort.
+      // regardless of calibration is the leading suspect for any
+      // resource-pressure failure unique to this cohort.
       dePreInversionWorkers: deWorkerInversion ? preRoutingWorkerCount : undefined,
       dePreRouterWorkers: deParallelRouter ? preRoutingWorkerCount : undefined,
       // Short-comp band attribution — see the field docs. Emitted on every
