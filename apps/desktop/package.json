@@ -1,6 +1,6 @@
 {
   "name": "@openvids/desktop",
-  "version": "0.5.11",
+  "version": "0.5.12",
   "private": true,
   "description": "OpenVids — agent-native desktop video editor",
   "homepage": "https://openvids.ai",
