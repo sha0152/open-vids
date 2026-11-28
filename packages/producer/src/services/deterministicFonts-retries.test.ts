@@ -29,7 +29,9 @@ afterAll(() => {
 const FAST_RETRY = {
   maxAttempts: 2,
   attemptTimeoutMs: 20,
-  maxElapsedMs: 100,
+  // Room for a slow Windows runner to finish a successful second attempt;
+  // budget-exhaustion tests override this with their own small value.
+  maxElapsedMs: 1000,
   baseDelayMs: 0,
 } as const;
 
