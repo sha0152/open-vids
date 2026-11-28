@@ -64,16 +64,20 @@ describe("lookupOnPath", () => {
     }
   });
 
-  it("finds a bare binary on POSIX without extensions", { skip: process.platform === "win32" }, () => {
-    const dir = mkdtempSync(join(tmpdir(), "ov-lookup-"));
-    try {
-      writeFileSync(join(dir, "bun"), "fake");
-      const found = lookupOnPath("bun", { path: dir, platform: "darwin" });
-      assert.equal(found, join(dir, "bun"));
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  it(
+    "finds a bare binary on POSIX without extensions",
+    { skip: process.platform === "win32" },
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "ov-lookup-"));
+      try {
+        writeFileSync(join(dir, "bun"), "fake");
+        const found = lookupOnPath("bun", { path: dir, platform: "darwin" });
+        assert.equal(found, join(dir, "bun"));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("returns undefined when the binary is absent", () => {
     const dir = mkdtempSync(join(tmpdir(), "ov-lookup-"));
