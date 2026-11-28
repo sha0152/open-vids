@@ -64,7 +64,7 @@ describe("lookupOnPath", () => {
     }
   });
 
-  it("finds a bare binary on POSIX without extensions", () => {
+  it("finds a bare binary on POSIX without extensions", { skip: process.platform === "win32" }, () => {
     const dir = mkdtempSync(join(tmpdir(), "ov-lookup-"));
     try {
       writeFileSync(join(dir, "bun"), "fake");
