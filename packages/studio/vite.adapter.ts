@@ -16,6 +16,7 @@ import {
   type RenderJobState,
   type StudioApiAdapter,
   type BackgroundRemovalRender,
+  type FastCaptureStatus,
   createBackgroundRemovalJob,
   createHomeExternalProjects,
   createProjectSignature,
@@ -144,6 +145,11 @@ export function createViteAdapter(
           outputPath: string,
           onProgress?: (job: { progress: number; currentStage?: string }) => void,
         ) => Promise<void>;
+        checkFastCaptureCompatibility: (input: {
+          projectDir: string;
+          composition?: string;
+          resolution?: string;
+        }) => FastCaptureStatus;
       }>)
     | null = null;
 
@@ -303,6 +309,15 @@ export function createViteAdapter(
     async lintProject(projectDir: string) {
       const mod = await server.ssrLoadModule("@hyperframes/core/lint");
       return await mod.lintProject(projectDir, undefined, { host: "studio" });
+    },
+
+    async checkFastCapture({ project, composition, resolution }) {
+      const producer = await getProducerModule();
+      return producer.checkFastCaptureCompatibility({
+        projectDir: project.dir,
+        composition,
+        resolution,
+      });
     },
 
     runtimeUrl: "/api/runtime.js",

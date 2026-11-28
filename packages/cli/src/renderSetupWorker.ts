@@ -26,6 +26,13 @@ if (mode === "browser") {
     input.entryFile,
     input.host ? { host: input.host } : undefined,
   );
+} else if (mode === "fast-capture") {
+  const { checkFastCaptureCompatibility } = await import("@hyperframes/producer");
+  result = checkFastCaptureCompatibility({
+    projectDir: input.projectDir,
+    composition: input.composition,
+    resolution: input.resolution,
+  });
 } else if (mode === "orphan-cleanup") {
   const killed = killOrphanedProcesses();
   result = killed;

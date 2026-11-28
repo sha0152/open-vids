@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { RenderQueue } from "./RenderQueue";
 import type { RenderJob } from "./useRenderQueue";
-import { useStudioShellContext } from "../../contexts/StudioContext";
+import { useStudioPlaybackContext, useStudioShellContext } from "../../contexts/StudioContext";
 import { usePreviewVariablesStore } from "../../hooks/previewVariablesStore";
 
 /**
@@ -19,6 +19,7 @@ export const RenderQueuePanel = memo(function RenderQueuePanel() {
     waitForPendingDomEditSaves,
     renderQueue,
   } = useStudioShellContext();
+  const { refreshKey } = useStudioPlaybackContext();
 
   return (
     <RenderQueue
@@ -53,6 +54,8 @@ export const RenderQueuePanel = memo(function RenderQueuePanel() {
       compositionLabel={(activeCompPath ?? "index.html")
         .replace(/^.*\//, "")
         .replace(/\.html$/, "")}
+      composition={activeCompPath}
+      refreshKey={refreshKey}
       isRendering={renderQueue.isRendering}
     />
   );

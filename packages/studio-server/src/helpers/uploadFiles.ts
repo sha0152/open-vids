@@ -14,10 +14,10 @@ import {
 import { join } from "node:path";
 
 /**
- * The largest single upload. Long-form footage (multi-hour recordings, 4K masters) passes the old 500 MB cap many
- * times over, so the default is deliberately generous.
+ * The largest single upload. Long-form footage (multi-hour 4K masters) is limited by free disk space, not by an
+ * arbitrary app ceiling; the environment override can still set a smaller limit.
  */
-export const DEFAULT_MAX_UPLOAD_BYTES = 16 * 1024 ** 3;
+export const DEFAULT_MAX_UPLOAD_BYTES = Number.MAX_SAFE_INTEGER;
 
 /**
  * The largest single upload, in bytes. `HYPERFRAMES_MAX_UPLOAD_BYTES` (or the `OPENVIDS_` alias) raises or lowers it

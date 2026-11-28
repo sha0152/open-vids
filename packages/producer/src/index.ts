@@ -114,6 +114,12 @@ export {
 } from "./services/deterministicFonts.js";
 export { quantizeTimeToFrame } from "./utils/parityContract.js";
 export { resolveRenderPaths, type RenderPaths } from "./utils/paths.js";
+export {
+  checkFastCaptureCompatibility,
+  type FastCaptureCheckInput,
+  type FastCaptureReason,
+  type FastCaptureStatus,
+} from "./services/fastCaptureCheck.js";
 
 export {
   prepareHyperframeLintBody,

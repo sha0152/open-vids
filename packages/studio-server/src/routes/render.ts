@@ -418,6 +418,31 @@ export function registerRenderRoutes(
     return c.json({ opened: true });
   });
 
+  // Source-level fast-capture answer for the Export panel. This does not launch
+  // Chrome; the adapter mirrors the compile-time gates and returns the blockers
+  // with the file/line an agent needs to fix them.
+  api.get("/projects/:id/fast-capture", async (c) => {
+    const project = await adapter.resolveProject(c.req.param("id"));
+    if (!project) return c.json({ error: "not found" }, 404);
+    if (!adapter.checkFastCapture) return c.json({ error: "not_supported" }, 501);
+    const composition = c.req.query("composition") || undefined;
+    if (composition && !resolveWithinProject(project.dir, composition)) {
+      return c.json({ error: "composition path must be within the project directory" }, 400);
+    }
+    const resolution = c.req.query("resolution") || undefined;
+    try {
+      return c.json(await adapter.checkFastCapture({ project, composition, resolution }));
+    } catch (error) {
+      return c.json(
+        {
+          error: "check_failed",
+          message: error instanceof Error ? error.message : String(error),
+        },
+        500,
+      );
+    }
+  });
+
   // List renders
   api.get("/projects/:id/renders", async (c) => {
     const project = await adapter.resolveProject(c.req.param("id"));

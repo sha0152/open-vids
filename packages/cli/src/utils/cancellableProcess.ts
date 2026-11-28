@@ -189,7 +189,7 @@ export function runCancellableProcess(
 const SETUP_RESULT_PREFIX = "HYPERFRAMES_RENDER_SETUP_RESULT:";
 
 export async function runRenderSetupWorker<T>(
-  mode: "browser" | "lint" | "orphan-cleanup",
+  mode: "browser" | "lint" | "fast-capture" | "orphan-cleanup",
   input: unknown,
   options: CancellableProcessOptions,
 ): Promise<T> {

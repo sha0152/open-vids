@@ -1,7 +1,12 @@
-import { memo, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { CaretDown, Clock, WarningCircle, X } from "@phosphor-icons/react";
 import { RenderJobStatus, RenderQueueItem, formatRenderDuration } from "./RenderQueueItem";
 import { FfmpegRequiredNotice } from "./FfmpegRequiredNotice";
+import { FastCaptureNotice } from "./FastCaptureNotice";
+import { fastCaptureFixPrompt } from "./fastCaptureFix";
+import { useFastCaptureStatus } from "./useFastCaptureStatus";
+import { useComposerRequestStore } from "../../agent/composerRequest";
+import { useDockLayoutStore } from "../dock/dockLayoutStore";
 import {
   RenderSettingsForm,
   resolveResolution,
@@ -53,6 +58,10 @@ export interface RenderQueueProps {
   compositionDimensions?: CompositionDimensions | null;
   /** The composition a render targets (the active one), shown in the head. */
   compositionLabel?: string | null;
+  /** Relative path of the render target, for the fast-capture source check. */
+  composition?: string | null;
+  /** Bumps after an edit or external change; re-runs the fast-capture check. */
+  refreshKey?: number;
   /**
    * Encoder availability, owned by useRenderQueue so the panel's Render button
    * and the header's Export agree. `null` means "no answer", not "missing".
@@ -159,6 +168,8 @@ export const RenderQueue = memo(function RenderQueue({
   onDismissActionError,
   compositionDimensions,
   compositionLabel,
+  composition,
+  refreshKey,
   ffmpeg,
   ffmpegChecking,
   onRecheckFfmpeg,
@@ -166,6 +177,18 @@ export const RenderQueue = memo(function RenderQueue({
   const { t } = useTranslation();
   const settingsState = useRenderSettings();
   const { settings } = settingsState;
+  const fastCapture = useFastCaptureStatus(
+    projectId,
+    composition,
+    resolveResolution(settings.scale, compositionDimensions),
+    refreshKey ?? 0,
+  );
+  const fixFastCapture = useCallback(() => {
+    const status = fastCapture.status;
+    if (!status?.canFix) return;
+    useComposerRequestStore.getState().ask(fastCaptureFixPrompt(status), { send: true });
+    useDockLayoutStore.getState().activatePanel("chat");
+  }, [fastCapture.status]);
 
   // Only a definite "not installed" blocks Render. A null status means the
   // probe gave no answer, and refusing on no answer would break setups that
@@ -222,6 +245,14 @@ export const RenderQueue = memo(function RenderQueue({
             )}
           </div>
         )}
+        <FastCaptureNotice
+          status={fastCapture.status}
+          checking={fastCapture.checking}
+          error={fastCapture.error}
+          supported={fastCapture.supported}
+          onRecheck={fastCapture.recheck}
+          onFixWithAi={fixFastCapture}
+        />
         {running.map((job) => (
           <RenderJobStatus key={job.id} job={job} onCancel={() => onCancel?.(job.id)} />
         ))}

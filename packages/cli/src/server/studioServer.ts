@@ -55,6 +55,7 @@ import {
   thumbnailDeviceScaleFactor,
   type ResolvedProject,
   type RenderJobState,
+  type FastCaptureStatus,
   type BackgroundRemovalRender,
   stampProjectHfIds,
   sweepUploadTemps,
@@ -551,6 +552,13 @@ export function createStudioServer(options: StudioServerOptions): StudioServer {
         "lint",
         { projectDir: dir, host: "studio" },
         { maxBufferBytes: 8 * 1024 * 1024 },
+      ),
+
+    checkFastCapture: ({ project, composition, resolution }) =>
+      runRenderSetupWorker<FastCaptureStatus>(
+        "fast-capture",
+        { projectDir: project.dir, composition, resolution },
+        { maxBufferBytes: 1024 * 1024 },
       ),
 
     runtimeUrl: "/api/runtime.js",

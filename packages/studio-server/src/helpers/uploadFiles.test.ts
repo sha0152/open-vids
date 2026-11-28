@@ -59,8 +59,8 @@ function source(chunks: Uint8Array[], { stream = true } = {}): UploadFileLike {
 }
 
 describe("maxUploadBytes", () => {
-  it("defaults to a generous ceiling for long-form footage", () => {
-    expect(DEFAULT_MAX_UPLOAD_BYTES).toBe(16 * 1024 ** 3);
+  it("defaults to no practical ceiling for long-form footage", () => {
+    expect(DEFAULT_MAX_UPLOAD_BYTES).toBe(Number.MAX_SAFE_INTEGER);
     expect(maxUploadBytes()).toBe(DEFAULT_MAX_UPLOAD_BYTES);
   });
 

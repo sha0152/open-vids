@@ -354,7 +354,7 @@ export function detectThreeDTransformUsage(html: string): boolean {
 
 const MIX_BLEND_MODE_PATTERN = /mix-blend-mode\s*:/i;
 
-function detectMixBlendModeUsage(html: string): boolean {
+export function detectMixBlendModeUsage(html: string): boolean {
   return MIX_BLEND_MODE_PATTERN.test(html);
 }
 

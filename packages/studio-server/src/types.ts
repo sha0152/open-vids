@@ -42,6 +42,27 @@ export interface RenderJobState {
   finished?: Promise<unknown>;
 }
 
+export interface FastCaptureReason {
+  code: string;
+  message: string;
+  fixHint: string;
+  /** True when the fix is a composition/settings edit, not an environment limit. */
+  fixable: boolean;
+  file?: string;
+  line?: number;
+  snippet?: string;
+}
+
+/** Source-level answer to "will this render take the fast drawElement path?" */
+export interface FastCaptureStatus {
+  available: boolean;
+  /** True when at least one blocker can be fixed by editing the composition. */
+  canFix: boolean;
+  /** Long-render worker count this machine uses on the drawElement path. */
+  workerCount: number;
+  reasons: FastCaptureReason[];
+}
+
 export interface MediaProcessingJobState {
   id: string;
   status: "processing" | "complete" | "failed";
@@ -156,6 +177,17 @@ export interface StudioApiAdapter {
    * fallback for third-party adapters compiled against older releases.
    */
   lintProject?: (projectDir: string) => Promise<ProjectLintResult> | ProjectLintResult;
+
+  /**
+   * Report whether the composition can take the fast drawElement capture path,
+   * and the source-level blockers when it cannot. Optional so adapters built
+   * against older releases keep working; the route answers `not_supported`.
+   */
+  checkFastCapture?: (opts: {
+    project: ResolvedProject;
+    composition?: string;
+    resolution?: string;
+  }) => Promise<FastCaptureStatus> | FastCaptureStatus;
 
   /** URL to the hyperframe runtime JS (injected into preview HTML). */
   runtimeUrl: string;

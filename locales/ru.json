@@ -5193,5 +5193,15 @@
   "voice.toast.captionsAdded": "Субтитры из озвучки добавлены.",
   "voice.toast.captionsSkipped": "{count, plural, one {# клип озвучки остался} few {# клипа озвучки остались} many {# клипов озвучки остались} other {# клипа озвучки остались}} без субтитров.",
   "voice.toast.captionsNone": "Субтитры добавлять не к чему.",
-  "voice.generate.waiting": "Ждём лимит провайдера ({seconds} с)…"
+  "voice.generate.waiting": "Ждём лимит провайдера ({seconds} с)…",
+  "renders.fastCapture.title": "Быстрый захват",
+  "renders.fastCapture.ready": "Готово",
+  "renders.fastCapture.slowPath": "Медленный путь",
+  "renders.fastCapture.checking": "Проверяем композицию на блокировки быстрого захвата…",
+  "renders.fastCapture.availableDetail": "Рендер пойдёт по быстрому пути на GPU с {workers} воркерами. Длинный экспорт завершится заметно быстрее.",
+  "renders.fastCapture.unavailableDetail": "Рендер пойдёт по более медленному пути со скриншотами.",
+  "renders.fastCapture.checkFailed": "Не удалось проверить быстрый захват. Рендер всё равно будет выполнен, возможно, медленнее.",
+  "renders.fastCapture.more": "{count, plural, one {ещё # блокировщик} few {ещё # блокировщика} many {ещё # блокировщиков} other {ещё # блокировщика}}",
+  "renders.fastCapture.fixWithAi": "Исправить с ИИ",
+  "renders.fastCapture.recheck": "Проверить снова"
 }

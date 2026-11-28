@@ -5193,5 +5193,15 @@
   "voice.toast.captionsAdded": "Captions added from the voiceover.",
   "voice.toast.captionsSkipped": "{count, plural, one {# voiceover clip was} other {# voiceover clips were}} not captioned.",
   "voice.toast.captionsNone": "There was nothing to caption.",
-  "voice.generate.waiting": "Waiting for the provider’s limit ({seconds}s)…"
+  "voice.generate.waiting": "Waiting for the provider’s limit ({seconds}s)…",
+  "renders.fastCapture.title": "Fast capture",
+  "renders.fastCapture.ready": "Ready",
+  "renders.fastCapture.slowPath": "Slow path",
+  "renders.fastCapture.checking": "Checking the composition for fast-capture blockers…",
+  "renders.fastCapture.availableDetail": "This render can use the fast GPU path with {workers} workers. Long exports finish much faster.",
+  "renders.fastCapture.unavailableDetail": "This render will use the slower screenshot path.",
+  "renders.fastCapture.checkFailed": "Could not check fast capture. The render will still work; it may use the slower path.",
+  "renders.fastCapture.more": "{count, plural, one {# more blocker} other {# more blockers}}",
+  "renders.fastCapture.fixWithAi": "Fix with AI",
+  "renders.fastCapture.recheck": "Check again"
 }
