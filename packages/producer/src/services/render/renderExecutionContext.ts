@@ -1,6 +1,7 @@
 import type { ProducerLogger } from "../../logger.js";
 import type { ProgressCallback } from "../renderOrchestrator.js";
 import { OrderedRenderEventPublisher } from "./renderEventPublisher.js";
+import { RenderMemoryLimitError } from "./memoryGuard.js";
 
 export interface RenderExecutionRequestIdentity {
   renderJobId: string;
@@ -38,14 +39,21 @@ function scopedLogger(
   };
 }
 
-function composeSignal(signal?: AbortSignal, deadlineAtMs?: number): AbortSignal | undefined {
-  if (deadlineAtMs === undefined) return signal;
-  const remainingMs = Math.max(0, deadlineAtMs - Date.now());
-  const deadlineSignal =
-    remainingMs === 0
-      ? AbortSignal.abort(new Error("render_deadline_exceeded"))
-      : AbortSignal.timeout(Math.min(remainingMs, 2_147_483_647));
-  return signal ? AbortSignal.any([signal, deadlineSignal]) : deadlineSignal;
+function composeSignal(
+  signals: ReadonlyArray<AbortSignal | undefined>,
+  deadlineAtMs?: number,
+): AbortSignal | undefined {
+  const live = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+  if (deadlineAtMs !== undefined) {
+    const remainingMs = Math.max(0, deadlineAtMs - Date.now());
+    live.push(
+      remainingMs === 0
+        ? AbortSignal.abort(new Error("render_deadline_exceeded"))
+        : AbortSignal.timeout(Math.min(remainingMs, 2_147_483_647)),
+    );
+  }
+  if (live.length === 0) return undefined;
+  return live.length === 1 ? live[0] : AbortSignal.any(live);
 }
 
 /** Owns one render execution's control-plane resources and terminal cleanup. */
@@ -57,11 +65,12 @@ export class RenderExecutionContext {
   readonly onProgress: ProgressCallback | undefined;
 
   private readonly disposers: RegisteredDisposer[] = [];
+  private readonly internalAbort = new AbortController();
   private disposePromise: Promise<void> | null = null;
 
   constructor(options: RenderExecutionContextOptions) {
     this.request = Object.freeze({ ...options.request });
-    this.signal = composeSignal(options.signal, options.deadlineAtMs);
+    this.signal = composeSignal([options.signal, this.internalAbort.signal], options.deadlineAtMs);
     this.logger = scopedLogger(options.logger, { renderJobId: options.request.renderJobId });
     this.events = new OrderedRenderEventPublisher(options.progressSink, this.logger);
     this.onProgress = options.progressSink
@@ -80,7 +89,16 @@ export class RenderExecutionContext {
   }
 
   assertActive(createError: () => Error = () => new Error("render_cancelled")): void {
-    if (this.signal?.aborted) throw createError();
+    if (!this.signal?.aborted) return;
+    // A memory stop must not surface as a user cancellation: the caller turns
+    // this error into an actionable "render stopped to protect the system".
+    if (this.signal.reason instanceof RenderMemoryLimitError) throw this.signal.reason;
+    throw createError();
+  }
+
+  /** Internal stops (the memory guard) compose with the user's cancel signal. */
+  abort(reason: Error): void {
+    if (!this.internalAbort.signal.aborted) this.internalAbort.abort(reason);
   }
 
   dispose(): Promise<void> {

@@ -845,25 +845,36 @@ function probeNvidiaVramMb(): number | null {
   return null;
 }
 
-function getGpuMemBudgetMb(): number {
-  const vram = probeNvidiaVramMb();
-  if (vram) return Math.min(vram, 4096);
+function getGpuMemBudgetMb(width: number, height: number): number {
+  const override = process.env.HF_GPU_MEM_BUDGET_MB;
+  const requested = override === undefined ? Number.NaN : Number(override);
+  if (Number.isFinite(requested) && requested > 0) return Math.floor(requested);
 
+  const vram = probeNvidiaVramMb();
   const total = getSystemTotalMb();
-  if (total < 4096) return 512;
-  if (total <= LOW_MEMORY_TOTAL_MB_THRESHOLD) return 1024;
-  // On Apple Silicon this is unified memory, and every capture worker gets
-  // its own browser: a half-of-RAM budget let two 60 fps workers claim the
-  // whole machine. 4 GiB is enough for a 4K compositor (the HDR path already
-  // pins this) and keeps concurrent workers bounded.
-  return 4096;
+  // A 1080p compositor needs far less than 4 GiB; a 4K one can use it. On
+  // Apple Silicon this budget is unified memory, and every capture worker has
+  // its own browser, so a flat 4 GiB per worker let two 60 fps workers claim
+  // most of a 16 GB machine. Scale by output size and keep a per-worker share
+  // of RAM as the ceiling.
+  const needed = width * height >= 3840 * 2160 ? 4096 : 2048;
+  if (vram) return Math.min(vram, needed);
+  if (total < 4096) return Math.min(needed, 512);
+  if (total <= LOW_MEMORY_TOTAL_MB_THRESHOLD) return Math.min(needed, 1024);
+  return Math.min(needed, Math.max(1024, Math.floor(total / 6)));
 }
 
 function getLowMemoryFlags(): string[] {
   const total = getSystemTotalMb();
-  if (total > LOW_MEMORY_TOTAL_MB_THRESHOLD) return [];
-  const heapMb = total < 4096 ? 256 : 512;
-  return [`--js-flags=--max-old-space-size=${heapMb}`];
+  if (total <= LOW_MEMORY_TOTAL_MB_THRESHOLD) {
+    const heapMb = total < 4096 ? 256 : 512;
+    return [`--js-flags=--max-old-space-size=${heapMb}`];
+  }
+  // A 60 fps render keeps a new frame data URI per active video in the page
+  // every frame. Without a cap, two renderers can each grow their V8 heap
+  // until the machine runs out of application memory. 2 GiB is far above any
+  // composition's live DOM and forces collection before the system swaps.
+  return [`--js-flags=--max-old-space-size=2048`];
 }
 
 export interface BuildChromeArgsOptions {
@@ -923,7 +934,7 @@ export function buildChromeArgs(
     "--no-pings",
     "--no-zygote",
     // Memory — scale GPU budget to available system RAM
-    `--force-gpu-mem-available-mb=${getGpuMemBudgetMb()}`,
+    `--force-gpu-mem-available-mb=${getGpuMemBudgetMb(options.width, options.height)}`,
     "--disk-cache-size=268435456",
     ...getLowMemoryFlags(),
     // Disable features that add overhead

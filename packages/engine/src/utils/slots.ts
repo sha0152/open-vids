@@ -7,7 +7,7 @@ import { availableParallelism } from "os";
  */
 export const MAX_CONCURRENT_MEDIA_JOBS = Math.max(
   2,
-  Math.min(8, Math.floor(availableParallelism() / 2)),
+  Math.min(4, Math.floor(availableParallelism() / 2)),
 );
 
 /**

@@ -1,8 +1,8 @@
 {
   "name": "@openvids/desktop",
-  "version": "0.5.12",
+  "version": "0.5.13",
   "private": true,
-  "description": "OpenVids — agent-native desktop video editor",
+  "description": "OpenVids \u2014 agent-native desktop video editor",
   "homepage": "https://openvids.ai",
   "type": "module",
   "scripts": {

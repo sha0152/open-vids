@@ -133,6 +133,11 @@ import { publishRenderFailure } from "./render/renderEventPublisher.js";
 import { EncoderInterruptedError } from "./render/encoderInterruption.js";
 import { RenderExecutionContext } from "./render/renderExecutionContext.js";
 import {
+  RenderMemoryLimitError,
+  resolveRenderMemoryLimitMb,
+  startRenderMemoryGuard,
+} from "./render/memoryGuard.js";
+import {
   ArtifactTransaction,
   buildArtifactExpectation,
   commitArtifactTransaction,
@@ -2896,6 +2901,20 @@ export async function executeRenderJob(
     signal: abortSignal,
   });
   const log = execution.logger;
+  const memoryLimitMb = resolveRenderMemoryLimitMb(getSystemTotalMb());
+  const memoryGuard = startRenderMemoryGuard({
+    limitMb: memoryLimitMb,
+    log,
+    onExceed: (sample) => {
+      execution.abort(new RenderMemoryLimitError(sample.totalMb, memoryLimitMb));
+    },
+  });
+  execution.defer("stop memory guard", () => memoryGuard.stop());
+  if (memoryLimitMb > 0) {
+    log.info(
+      `[Render] memory guard armed at ${memoryLimitMb} MB — the render stops before the system is forced to swap`,
+    );
+  }
   // Tells a start-up residue sweep in another process that this scratch dir belongs to a live render.
   const releaseWorkDirClaim = job.config.debug ? () => {} : claimRenderDirectory(workDir);
   execution.defer("remove workDir", () => {
@@ -3640,10 +3659,18 @@ async function executeRenderPipeline(input: {
     // modules (`packages/producer/src/services/render/shared.ts`,
     // `packages/engine/src/services/videoFrameInjector.ts`); the gating
     // PR will re-import the builder here.
+    const highFrameRate = fpsToNumber(job.config.fps) >= 50;
     const createRenderVideoFrameInjector = (): BeforeCaptureHook | null =>
       createVideoFrameInjector(frameLookup, {
-        frameDataUriCacheLimit: cfg.frameDataUriCacheLimit,
-        frameDataUriCacheBytesLimitMb: cfg.frameDataUriCacheBytesLimitMb,
+        // At 60 fps every active video gets a fresh data URI on every frame.
+        // The default 1.5 GB / 256-entry cache is sized for 24–30 fps; halve
+        // it so two workers cannot hold several GB of duplicate frame strings.
+        frameDataUriCacheLimit: highFrameRate
+          ? Math.min(cfg.frameDataUriCacheLimit, 128)
+          : cfg.frameDataUriCacheLimit,
+        frameDataUriCacheBytesLimitMb: highFrameRate
+          ? Math.min(cfg.frameDataUriCacheBytesLimitMb, 512)
+          : cfg.frameDataUriCacheBytesLimitMb,
       });
 
     let captureCalibration:
@@ -5264,6 +5291,14 @@ async function executeRenderPipeline(input: {
     updateJobStatus(job, "complete", "Render complete", 100, onProgress);
     await eventPublisher.flush();
   } catch (error) {
+    const memoryStop = executionSignal?.reason;
+    if (error instanceof RenderMemoryLimitError || memoryStop instanceof RenderMemoryLimitError) {
+      const memoryError = error instanceof RenderMemoryLimitError ? error : memoryStop;
+      job.error = memoryError.message;
+      updateJobStatus(job, "failed", memoryError.message, job.progress, onProgress);
+      await eventPublisher.flush();
+      throw memoryError;
+    }
     if (error instanceof RenderCancelledError || executionSignal?.aborted) {
       job.error = error instanceof Error ? error.message : "render_cancelled";
       updateJobStatus(job, "cancelled", "Render cancelled", job.progress, onProgress);
