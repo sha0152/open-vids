@@ -142,9 +142,22 @@ export function registerRenderRoutes(
     jobId: string;
     binary: string;
   }): RenderJobState {
-    // Write beside the final name and publish it only on success, so a failed
-    // or cancelled render never leaves a truncated MP4 in the Renders list.
-    const workingPath = `${opts.outputPath}.part.mp4`;
+    // Build in the project's scratch area and publish the MP4 into `renders/`
+    // only on success, so a failed or cancelled render never shows up as a
+    // truncated render.
+    const workDir = join(opts.project.dir, ".hyperframes", "native-render");
+    mkdirSync(workDir, { recursive: true });
+    for (const name of readdirSync(workDir)) {
+      const stale = join(workDir, name);
+      try {
+        if (name !== `${opts.jobId}.mp4` && Date.now() - statSync(stale).mtimeMs > 3_600_000) {
+          rmSync(stale, { force: true });
+        }
+      } catch {
+        // A file that vanished between listing and stat needs no sweep.
+      }
+    }
+    const workingPath = join(workDir, `${opts.jobId}.mp4`);
     let resolveFinished: () => void = () => {};
     const finished = new Promise<void>((resolve) => {
       resolveFinished = resolve;
