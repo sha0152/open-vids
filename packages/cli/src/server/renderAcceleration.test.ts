@@ -7,7 +7,7 @@ describe("resolveRenderAcceleration", () => {
     expect(config.accelerated).toBe(true);
     expect(config.browserGpuMode).toBe("auto");
     expect(config.useGpu).toBe(true);
-    expect(config.extractCacheDir).toContain(".openvids/render-cache");
+    expect(config.extractCacheDir?.replaceAll("\\", "/")).toContain(".openvids/render-cache");
     expect(config.extractCacheMaxBytes).toBe(DEFAULT_RENDER_CACHE_MAX_BYTES);
   });
 
