@@ -320,7 +320,7 @@ impl MediaProvider for FfmpegMediaProvider {
         output_fps: f64,
     ) -> Result<Option<RgbaFrame>> {
         match &layer.source {
-            Source::Color { .. } => Ok(None),
+            Source::Color { .. } | Source::Text { .. } => Ok(None),
             Source::Image { path } => self.image_for_layer(&layer.id, path).map(Some),
             Source::Video { path, .. } => {
                 let entry = match self.decoders.get_mut(&layer.id) {

@@ -191,3 +191,49 @@ fn gpu_scaled_color_layer_stays_centred_and_blends() {
     let corner = pixel(0, 0);
     assert!(corner[0] < 10 && corner[1] < 10, "corner was {corner:?}");
 }
+
+#[test]
+fn keyframes_interpolate_transform_and_opacity() {
+    let json = r##"{
+      "version": 1, "width": 16, "height": 16, "fps": 30, "duration": 2,
+      "layers": [
+        {
+          "id": "fade", "start": 0, "duration": 2, "type": "color", "color": "#ff0000",
+          "keyframes": [
+            { "time": 0, "transform": { "scale_x": 0.5, "scale_y": 0.5 }, "opacity": 0 },
+            { "time": 1, "transform": { "scale_x": 1, "scale_y": 1, "x": 10 }, "opacity": 1, "easing": "ease_in_out" },
+            { "time": 2, "transform": { "scale_x": 0.25, "scale_y": 0.25 }, "opacity": 0.25 }
+          ]
+        }
+      ]
+    }"##;
+    let scene = Scene::from_json(json).unwrap();
+    let layer = &scene.layers[0];
+    let (at_start, opacity_start) = layer.sample(0.0);
+    assert_eq!(at_start.scale_x, 0.5);
+    assert_eq!(opacity_start, 0.0);
+    let (middle, opacity_middle) = layer.sample(0.5);
+    assert!((middle.scale_x - 0.75).abs() < 1e-5);
+    assert!((middle.x - 5.0).abs() < 1e-5);
+    assert!((opacity_middle - 0.5).abs() < 1e-5);
+    let (at_end, opacity_end) = layer.sample(2.0);
+    assert_eq!(at_end.scale_x, 0.25);
+    assert_eq!(opacity_end, 0.25);
+}
+
+#[test]
+fn unordered_keyframes_are_refused() {
+    let json = r##"{
+      "version": 1, "width": 8, "height": 8, "fps": 10, "duration": 1,
+      "layers": [
+        {
+          "id": "a", "start": 0, "duration": 1, "type": "color", "color": "#000000",
+          "keyframes": [
+            { "time": 0.5, "opacity": 0 },
+            { "time": 0.25, "opacity": 1 }
+          ]
+        }
+      ]
+    }"##;
+    assert!(Scene::from_json(json).is_err());
+}

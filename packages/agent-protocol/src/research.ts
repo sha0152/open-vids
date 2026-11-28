@@ -414,6 +414,12 @@ export interface AssetSearchRequest {
   sources?: string[];
   /** Results per source (default 6, at most {@link RESEARCH_LIMITS.searchResults}). */
   limit?: number;
+  /**
+   * Only candidates whose source-declared license has one of these statuses. Use
+   * `["clear", "attribution"]` for royalty-free material; `restricted` (non-commercial,
+   * no-derivatives) and `unknown` are then left out.
+   */
+  licenseStatuses?: LicenseStatus[];
 }
 
 export interface SourceSearchReport {

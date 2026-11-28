@@ -4,6 +4,7 @@
       "../runtime/serve.mjs": "serve.mjs",
       "../runtime/hyperframes": "hyperframes",
       "../runtime/agent-runtime": "agent-runtime",
+      "../runtime/native": "native",
       "../runtime/runtime.json": "runtime.json",
       "../runtime/licenses": "licenses"
     }

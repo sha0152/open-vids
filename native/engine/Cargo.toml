@@ -21,6 +21,7 @@ thiserror = "2"
 wgpu = "24"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
+fontdue = "0.9"
 
 [dev-dependencies]
 tempfile = "3"

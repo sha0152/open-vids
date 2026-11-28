@@ -5204,5 +5204,9 @@
   "renders.fastCapture.checkFailed": "Could not check fast capture. The render will still work; it may use the slower path.",
   "renders.fastCapture.more": "{count, plural, one {# more blocker} other {# more blockers}}",
   "renders.fastCapture.fixWithAi": "Fix with AI",
-  "renders.fastCapture.recheck": "Check again"
+  "renders.fastCapture.recheck": "Check again",
+  "renders.native.title": "Native scene",
+  "renders.native.description": "Render native/scene.json with the bounded-memory native engine. It joins the same queue as other renders.",
+  "renders.native.render": "Render native scene",
+  "renders.native.engineMissing": "The native engine is not included in this build."
 }

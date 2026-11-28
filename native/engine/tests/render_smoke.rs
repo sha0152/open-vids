@@ -207,3 +207,61 @@ fn renders_an_image_layer_end_to_end() {
     let pixel = &frame.stdout[center..center + 4];
     assert!(pixel[2] > 200 && pixel[0] < 40, "image pixel was {pixel:?}");
 }
+
+#[test]
+fn renders_a_text_layer_end_to_end() {
+    if !ffmpeg_available() {
+        eprintln!("skipping: ffmpeg is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let font = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../registry/blocks/wireframe-portal-title/assets/fonts/Geist-Regular.ttf");
+    let scene = serde_json::json!({
+        "version": 1,
+        "width": 320,
+        "height": 180,
+        "fps": 10,
+        "duration": 0.2,
+        "background": "#000000",
+        "layers": [{
+            "id": "title",
+            "start": 0,
+            "duration": 0.2,
+            "type": "text",
+            "text": "OpenVids",
+            "font": font,
+            "size": 64,
+            "color": "#ffffff"
+        }]
+    });
+    std::fs::write(
+        dir.path().join("scene.json"),
+        serde_json::to_string_pretty(&scene).unwrap(),
+    )
+    .unwrap();
+    let scene = Scene::load(&dir.path().join("scene.json")).unwrap();
+    let output = dir.path().join("out.mp4");
+    render_scene(&scene, &output, Some("libx264"), |_| {}).unwrap();
+    let frame = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(&output)
+        .args([
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    assert!(frame.status.success());
+    let bright = frame
+        .stdout
+        .chunks_exact(4)
+        .filter(|pixel| pixel[0] > 100 && pixel[1] > 100 && pixel[2] > 100)
+        .count();
+    assert!(bright > 100, "only {bright} text pixels");
+}

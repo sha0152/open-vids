@@ -1,16 +1,17 @@
 {
   "name": "@openvids/desktop",
-  "version": "0.5.13",
+  "version": "0.5.14",
   "private": true,
-  "description": "OpenVids \u2014 agent-native desktop video editor",
+  "description": "OpenVids — agent-native desktop video editor",
   "homepage": "https://openvids.ai",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
     "dev:serve": "bun run scripts/serve-studio-dev.mjs",
     "build:hyperframes": "bun run --cwd ../.. build",
+    "build:native": "bun run --cwd ../.. native:build",
     "stage": "bun run scripts/stage-runtime.mjs",
-    "build": "bun run build:hyperframes && bun run stage && bun scripts/tauri-build.mjs",
+    "build": "bun run build:hyperframes && bun run build:native && bun run stage && bun scripts/tauri-build.mjs",
     "check:rust": "cargo check --manifest-path src-tauri/Cargo.toml --all-targets",
     "clippy": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "test": "node --test tests/*.test.mjs"

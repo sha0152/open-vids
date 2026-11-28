@@ -62,6 +62,13 @@ export interface RenderQueueProps {
   composition?: string | null;
   /** Bumps after an edit or external change; re-runs the fast-capture check. */
   refreshKey?: number;
+  /** The project's optional `native/scene.json`, if the server found one. */
+  nativeScene?: {
+    available: boolean;
+    engineAvailable: boolean;
+    error?: string;
+  } | null;
+  onStartNativeRender?: () => void | Promise<unknown>;
   /**
    * Encoder availability, owned by useRenderQueue so the panel's Render button
    * and the header's Export agree. `null` means "no answer", not "missing".
@@ -173,6 +180,8 @@ export const RenderQueue = memo(function RenderQueue({
   ffmpeg,
   ffmpegChecking,
   onRecheckFfmpeg,
+  nativeScene,
+  onStartNativeRender,
 }: RenderQueueProps) {
   const { t } = useTranslation();
   const settingsState = useRenderSettings();
@@ -269,6 +278,37 @@ export const RenderQueue = memo(function RenderQueue({
           disabled={isRendering}
           compositionDimensions={compositionDimensions}
         />
+        {nativeScene?.available && (
+          <section
+            aria-labelledby="renders-native-title"
+            className="mt-3 rounded-md border border-border-subtle bg-bg-1 px-2.5 py-2"
+          >
+            <h3 id="renders-native-title" className="m-0 text-xs font-semibold text-fg">
+              {t("renders.native.title")}
+            </h3>
+            <p className="mb-2 mt-0.5 text-xs text-fg-2">{t("renders.native.description")}</p>
+            {nativeScene.error && (
+              <p role="alert" className="m-0 mb-2 text-xs text-error">
+                {nativeScene.error}
+              </p>
+            )}
+            <Button
+              size="sm"
+              data-testid="renders-native-export"
+              loading={isRendering}
+              disabled={isRendering || !nativeScene.engineAvailable}
+              onClick={() => {
+                if (isRendering || !nativeScene.engineAvailable) return;
+                void onStartNativeRender?.();
+              }}
+            >
+              {t("renders.native.render")}
+            </Button>
+            {!nativeScene.engineAvailable && (
+              <p className="m-0 mt-1.5 text-xs text-fg-3">{t("renders.native.engineMissing")}</p>
+            )}
+          </section>
+        )}
         <RecentRenders
           jobs={finished}
           projectId={projectId}

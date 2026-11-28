@@ -5204,5 +5204,9 @@
   "renders.fastCapture.checkFailed": "Не удалось проверить быстрый захват. Рендер всё равно будет выполнен, возможно, медленнее.",
   "renders.fastCapture.more": "{count, plural, one {ещё # блокировщик} few {ещё # блокировщика} many {ещё # блокировщиков} other {ещё # блокировщика}}",
   "renders.fastCapture.fixWithAi": "Исправить с ИИ",
-  "renders.fastCapture.recheck": "Проверить снова"
+  "renders.fastCapture.recheck": "Проверить снова",
+  "renders.native.title": "Нативная сцена",
+  "renders.native.description": "Рендер native/scene.json нативным движком с ограниченной памятью. Задача встаёт в общую очередь рендеров.",
+  "renders.native.render": "Рендерить нативную сцену",
+  "renders.native.engineMissing": "Нативный движок не входит в эту сборку."
 }

@@ -1116,3 +1116,114 @@ describe("POST /projects/:id/render — the machine-wide render queue", () => {
     }
   });
 });
+
+describe("native scene routes", () => {
+  function nativeApp(projectDir: string, rendersDir: string, nativeBinary?: string) {
+    const adapter: StudioApiAdapter = {
+      listProjects: () => [],
+      resolveProject: async (id) => ({ id, dir: projectDir }),
+      bundle: async () => null,
+      lint: async () => ({ findings: [] }),
+      runtimeUrl: "/api/runtime.js",
+      rendersDir: () => rendersDir,
+      startRender: (opts) => ({
+        id: opts.jobId,
+        status: "complete",
+        progress: 100,
+        outputPath: opts.outputPath,
+      }),
+    };
+    const app = new Hono();
+    registerRenderRoutes(app, adapter, { nativeBinary });
+    return app;
+  }
+
+  it("reports a missing scene and missing engine without failing", async () => {
+    const project = mkdtempSync(join(tmpdir(), "hf-native-scene-"));
+    const renders = mkdtempSync(join(tmpdir(), "hf-native-renders-"));
+    try {
+      const res = await nativeApp(project, renders).request(
+        "http://localhost/projects/demo/native/scene",
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ available: false, engineAvailable: false });
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+      rmSync(renders, { recursive: true, force: true });
+    }
+  });
+
+  it("returns the project's native scene and refuses a render without the engine", async () => {
+    const project = mkdtempSync(join(tmpdir(), "hf-native-scene-"));
+    const renders = mkdtempSync(join(tmpdir(), "hf-native-renders-"));
+    mkdirSync(join(project, "native"), { recursive: true });
+    writeFileSync(
+      join(project, "native", "scene.json"),
+      JSON.stringify({ version: 1, width: 16, height: 9, fps: 30, duration: 1 }),
+    );
+    try {
+      const app = nativeApp(project, renders);
+      const scene = await app.request("http://localhost/projects/demo/native/scene");
+      const body = (await scene.json()) as {
+        available: boolean;
+        engineAvailable: boolean;
+        scene: { width: number };
+      };
+      expect(body.available).toBe(true);
+      expect(body.engineAvailable).toBe(false);
+      expect(body.scene.width).toBe(16);
+      const render = await app.request("http://localhost/projects/demo/native-render", {
+        method: "POST",
+      });
+      expect(render.status).toBe(503);
+      expect((await render.json()).error).toBe("native_engine_unavailable");
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+      rmSync(renders, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "runs the native binary and registers its output as a render",
+    async () => {
+      const project = mkdtempSync(join(tmpdir(), "hf-native-scene-"));
+      const renders = mkdtempSync(join(tmpdir(), "hf-native-renders-"));
+      mkdirSync(join(project, "native"), { recursive: true });
+      writeFileSync(
+        join(project, "native", "scene.json"),
+        JSON.stringify({ version: 1, width: 16, height: 9, fps: 30, duration: 1 }),
+      );
+      const binary = join(project, "fake-native.sh");
+      writeFileSync(
+        binary,
+        `#!/bin/sh\necho '{"type":"progress","frame":1,"total":1,"percent":100}'\nprintf native > "$2"\n`,
+      );
+      const { chmodSync } = await import("node:fs");
+      chmodSync(binary, 0o755);
+      try {
+        const app = nativeApp(project, renders, binary);
+        const res = await app.request("http://localhost/projects/demo/native-render", {
+          method: "POST",
+        });
+        expect(res.status).toBe(200);
+        const started = (await res.json()) as { jobId: string };
+        for (let attempt = 0; attempt < 50; attempt++) {
+          const view = await app.request(`http://localhost/render/${started.jobId}/view`);
+          if (view.status === 200) {
+            await view.body?.cancel();
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        const history = await app.request("http://localhost/projects/demo/renders");
+        const body = (await history.json()) as { renders: { id: string; status: string }[] };
+        expect(body.renders).toEqual([
+          expect.objectContaining({ id: started.jobId, status: "complete" }),
+        ]);
+      } finally {
+        rmSync(project, { recursive: true, force: true });
+        rmSync(renders, { recursive: true, force: true });
+      }
+    },
+  );
+});

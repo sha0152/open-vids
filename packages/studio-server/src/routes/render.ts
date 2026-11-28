@@ -5,11 +5,14 @@ import {
   readFileSync,
   mkdirSync,
   unlinkSync,
+  renameSync,
+  rmSync,
   readdirSync,
   statSync,
   lstatSync,
 } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import type { StudioApiAdapter, RenderJobState } from "../types.js";
 import type { RenderActivity } from "./activity.js";
@@ -37,6 +40,8 @@ export interface RenderRouteOptions {
   openPath?: (path: string) => Promise<void>;
   /** Test seam: the render queue (default: the machine-wide one, `$OPENVIDS_RENDER_QUEUE_DIR` or `~/.openvids/render-queue`). */
   queue?: RenderQueue;
+  /** Test seam: the native renderer binary (default: `$OPENVIDS_NATIVE_ENGINE`). */
+  nativeBinary?: string;
 }
 
 type JobEntry = RenderJobState & { createdAt: number };
@@ -98,6 +103,156 @@ export function registerRenderRoutes(
     return [".mp4", ".webm", ".mov", ".meta.json"].some((suffix) =>
       existsSync(join(rendersDir, `${id}${suffix}`)),
     );
+  }
+
+  function claimJobId(projectId: string, rendersDir: string): string {
+    const baseId = `${projectId}_${formatRenderOutputTimestamp(new Date())}`;
+    let jobId = baseId;
+    for (let attempt = 2; isRenderIdTaken(jobId, rendersDir); attempt++) {
+      jobId = `${baseId}_${attempt}`;
+    }
+    return jobId;
+  }
+
+  function nativeBinaryPath(): string | undefined {
+    const binary = options.nativeBinary ?? process.env.OPENVIDS_NATIVE_ENGINE;
+    return binary && existsSync(binary) ? binary : undefined;
+  }
+
+  function signalNativeTree(pid: number | undefined, signal: "SIGTERM" | "SIGKILL"): void {
+    if (!pid) return;
+    const killer =
+      process.platform === "win32"
+        ? spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+            stdio: "ignore",
+            windowsHide: true,
+          })
+        : spawn("pkill", [`-${signal === "SIGKILL" ? "KILL" : "TERM"}`, "-P", String(pid)], {
+            stdio: "ignore",
+            windowsHide: true,
+          });
+    // The process may already be gone; a missing pkill must not crash the server.
+    killer.on("error", () => undefined);
+  }
+
+  function startNativeRenderJob(opts: {
+    project: { id: string; dir: string };
+    scenePath: string;
+    outputPath: string;
+    jobId: string;
+    binary: string;
+  }): RenderJobState {
+    // Write beside the final name and publish it only on success, so a failed
+    // or cancelled render never leaves a truncated MP4 in the Renders list.
+    const workingPath = `${opts.outputPath}.part.mp4`;
+    let resolveFinished: () => void = () => {};
+    const finished = new Promise<void>((resolve) => {
+      resolveFinished = resolve;
+    });
+    const child = spawn(opts.binary, [opts.scenePath, workingPath, "--progress-json"], {
+      cwd: opts.project.dir,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      // Not detached: when the app's sidecar group is reaped on quit, the
+      // native renderer and its ffmpeg children go with it.
+    });
+    const job: RenderJobState = {
+      id: opts.jobId,
+      status: "rendering",
+      progress: 0,
+      stage: "native",
+      outputPath: opts.outputPath,
+      finished,
+      cancel: () => {
+        if (job.status !== "rendering") return;
+        job.status = "cancelled";
+        // The native process owns its FFmpeg children; take the children first
+        // so SIGTERM cannot leave an orphan encoder writing the partial file.
+        signalNativeTree(child.pid, "SIGTERM");
+        child.kill();
+        const killTimer = setTimeout(() => {
+          signalNativeTree(child.pid, "SIGKILL");
+          child.kill("SIGKILL");
+        }, 2_000);
+        killTimer.unref?.();
+      },
+    };
+    let settled = false;
+    let stdoutBuffer = "";
+    let stderr = "";
+    const settle = (status: RenderJobState["status"], error?: string) => {
+      if (settled) return;
+      settled = true;
+      if (job.status !== "cancelled") {
+        job.status = status;
+        if (status === "complete") job.progress = 100;
+        if (error) job.error = error;
+      }
+      resolveFinished();
+    };
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdoutBuffer += chunk;
+      let newline = stdoutBuffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = stdoutBuffer.slice(0, newline).trim();
+        stdoutBuffer = stdoutBuffer.slice(newline + 1);
+        if (line.startsWith("{")) {
+          try {
+            const message: unknown = JSON.parse(line);
+            if (
+              typeof message === "object" &&
+              message !== null &&
+              "type" in message &&
+              message.type === "progress" &&
+              "total" in message &&
+              typeof message.total === "number" &&
+              "frame" in message &&
+              typeof message.frame === "number" &&
+              message.total > 0
+            ) {
+              job.progress = Math.min(99, Math.round((message.frame / message.total) * 100));
+            }
+          } catch {
+            /* a non-JSON line from the renderer is not progress */
+          }
+        }
+        newline = stdoutBuffer.indexOf("\n");
+      }
+    });
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-8_192);
+    });
+    child.on("error", (error) => {
+      settle("failed", error.message);
+    });
+    child.on("close", (code) => {
+      if (job.status === "cancelled") {
+        rmSync(workingPath, { force: true });
+        settle("cancelled");
+        return;
+      }
+      if (code === 0 && existsSync(workingPath)) {
+        try {
+          renameSync(workingPath, opts.outputPath);
+          settle("complete");
+        } catch (error) {
+          rmSync(workingPath, { force: true });
+          settle(
+            "failed",
+            `the native render could not be published: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      } else {
+        rmSync(workingPath, { force: true });
+        settle(
+          "failed",
+          stderr.trim() || `the native renderer exited with code ${code ?? "unknown"}`,
+        );
+      }
+    });
+    return job;
   }
 
   // Start a render
@@ -163,11 +318,7 @@ export function registerRenderRoutes(
     // The id doubles as the output file stem (the list view derives ids from file names), so it is unique against
     // the jobs of this session AND the files already on disk, not just the clock's second. No await below, so
     // two requests cannot both claim the same candidate.
-    const baseId = `${project.id}_${formatRenderOutputTimestamp(new Date())}`;
-    let jobId = baseId;
-    for (let attempt = 2; isRenderIdTaken(jobId, rendersDir); attempt++) {
-      jobId = `${baseId}_${attempt}`;
-    }
+    const jobId = claimJobId(project.id, rendersDir);
     const outputPath = join(rendersDir, `${jobId}${ext}`);
     const startOptions = {
       project,
@@ -217,6 +368,133 @@ export function registerRenderRoutes(
       let job: JobEntry;
       try {
         job = Object.assign(adapter.startRender(startOptions), { createdAt: entry.createdAt });
+      } catch (error) {
+        entry.status = "failed";
+        entry.error = error instanceof Error ? error.message : String(error);
+        ticket.release();
+        return;
+      }
+      renderJobs.set(jobId, job);
+      void renderStopped(job).then(() => ticket.release());
+    };
+    if (ticket.standing().held || entry.status !== "queued") begin();
+    else void ticket.granted.then((granted) => (granted ? begin() : unfollow()));
+
+    ensureCleanupTimer();
+
+    const current = renderJobs.get(jobId) ?? entry;
+    return c.json({
+      jobId,
+      status: current.status,
+      ...(current.status === "queued" && {
+        queuePosition: current.queuePosition,
+        queueHolder: current.queueHolder,
+      }),
+    });
+  });
+
+  // A native scene is the project's `native/scene.json`. New native projects
+  // author that file; HTML projects simply report it as unavailable.
+  api.get("/projects/:id/native/scene", async (c) => {
+    const project = await adapter.resolveProject(c.req.param("id"));
+    if (!project) return c.json({ error: "not found" }, 404);
+    const scenePath = join(project.dir, "native", "scene.json");
+    const engineAvailable = nativeBinaryPath() !== undefined;
+    if (!existsSync(scenePath)) {
+      return c.json({ available: false, engineAvailable });
+    }
+    try {
+      const scene: unknown = JSON.parse(readFileSync(scenePath, "utf8"));
+      return c.json({
+        available: true,
+        engineAvailable,
+        path: join("native", "scene.json"),
+        scene,
+      });
+    } catch (error) {
+      return c.json({
+        available: true,
+        engineAvailable,
+        path: join("native", "scene.json"),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  // Render the project's native scene. It shares the render queue and SSE
+  // progress stream with the HTML renderer, so a machine still runs one render
+  // at a time and the existing Renders panel can follow it.
+  api.post("/projects/:id/native-render", async (c) => {
+    const project = await adapter.resolveProject(c.req.param("id"));
+    if (!project) return c.json({ error: "not found" }, 404);
+    const binary = nativeBinaryPath();
+    if (!binary) {
+      return c.json(
+        {
+          error: "native_engine_unavailable",
+          message:
+            "the native renderer is not bundled with this build (run the desktop build, or set OPENVIDS_NATIVE_ENGINE)",
+        },
+        503,
+      );
+    }
+    const scenePath = join(project.dir, "native", "scene.json");
+    if (!existsSync(scenePath)) {
+      return c.json(
+        {
+          error: "native_scene_missing",
+          message: "this project has no native/scene.json",
+        },
+        404,
+      );
+    }
+
+    const rendersDir = adapter.rendersDir(project);
+    if (!existsSync(rendersDir)) mkdirSync(rendersDir, { recursive: true });
+    const jobId = claimJobId(project.id, rendersDir);
+    const outputPath = join(rendersDir, `${jobId}.mp4`);
+    const entry: JobEntry = {
+      id: jobId,
+      status: "queued",
+      progress: 0,
+      outputPath,
+      createdAt: Date.now(),
+    };
+    renderJobs.set(jobId, entry);
+    let ticket: RenderTicket;
+    try {
+      ticket = await queue.enqueue(project.title ?? project.id);
+    } catch (error) {
+      renderJobs.delete(jobId);
+      const detail = error instanceof Error ? error.message : String(error);
+      return c.json({ error: `could not join the render queue: ${detail}` }, 503);
+    }
+    entry.cancel = () => ticket.release();
+    const follow = (standing: QueueStanding) => {
+      entry.queuePosition = standing.position;
+      entry.queueHolder = standing.holder ? { projectName: standing.holder } : undefined;
+    };
+    follow(ticket.standing());
+    const unfollow = ticket.onChange(follow);
+
+    const begin = (): void => {
+      unfollow();
+      if (entry.status !== "queued") {
+        ticket.release();
+        return;
+      }
+      let job: JobEntry;
+      try {
+        job = Object.assign(
+          startNativeRenderJob({
+            project,
+            scenePath,
+            outputPath,
+            jobId,
+            binary,
+          }),
+          { createdAt: entry.createdAt },
+        );
       } catch (error) {
         entry.status = "failed";
         entry.error = error instanceof Error ? error.message : String(error);

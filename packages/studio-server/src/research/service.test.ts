@@ -190,6 +190,34 @@ describe("search", () => {
     expect(again.candidates[0]?.inProject).toBe(imported.asset);
     expect(again.candidates[1]?.inProject).toBeNull();
   });
+
+  it("keeps only the requested license statuses", async () => {
+    const f = setup();
+    f.net.when(
+      (url) => url.hostname === "commons.wikimedia.org",
+      json(JSON.parse(fixtureText("commons-picture.json"))),
+    );
+    const all = await f.service.search(f.project, {
+      query: "volcano",
+      mediaKind: "picture",
+      sources: ["wikimedia-commons"],
+    });
+    expect(all.candidates.length).toBeGreaterThan(1);
+    for (const status of ["clear", "attribution", "restricted", "unknown"] as const) {
+      const filtered = await f.service.search(f.project, {
+        query: "volcano",
+        mediaKind: "picture",
+        sources: ["wikimedia-commons"],
+        licenseStatuses: [status],
+      });
+      expect(filtered.candidates.every((candidate) => candidate.license.status === status)).toBe(
+        true,
+      );
+      expect(filtered.candidates.length).toBe(
+        all.candidates.filter((candidate) => candidate.license.status === status).length,
+      );
+    }
+  });
 });
 
 describe("inspect and import: the policy", () => {

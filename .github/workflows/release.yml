@@ -103,6 +103,9 @@ jobs:
       - name: Build workspace packages
         run: bun run --cwd apps/desktop build:hyperframes
 
+      - name: Build the native renderer
+        run: bun run --cwd apps/desktop build:native
+
       - name: Stage the runtime
         run: bun run --cwd apps/desktop stage
 
@@ -212,6 +215,9 @@ jobs:
       # installs (dependency lifecycle scripts), which must never see the key in their environment.
       - name: Build workspace packages
         run: bun run --cwd apps/desktop build:hyperframes
+
+      - name: Build the native renderer
+        run: bun run --cwd apps/desktop build:native
 
       - name: Stage the runtime
         run: bun run --cwd apps/desktop stage

@@ -1,4 +1,5 @@
 import {
+  LICENSE_STATUSES,
   RESEARCH_LIMITS,
   RESEARCH_MEDIA_KINDS,
   WEBSITE_FILE_MODES,
@@ -119,7 +120,7 @@ export function researchToolsFor(
 const POLICY_NOTE = `The user's Asset Search policy decides where you may look: in "trusted" mode only the enabled trusted sources listed in your task context, in "any" mode any public web page (trusted sources first). The Studio server enforces it on every call; a call the policy does not allow is refused (blocked_by_policy) and you cannot change the policy — do not look for a way around it.`;
 
 const DESCRIPTIONS: Record<ResearchToolName, string> = {
-  search_assets: `Search for video, picture or audio material outside the project. Returns candidates with an id, title, source, license (name, status clear/attribution/restricted/unknown and how confidently it was found), author, size, duration when the source reports it, and page URL, plus what each searched source answered, and what the policy blocked. The license facts come from the source itself — report them as given and never guess one. ${POLICY_NOTE} Search with short concrete words (the subject, in English too); use "sources" to narrow to source ids from your task context ("web" = the web search backend, available only in "any" mode). For a music bed or a sound effect, set mediaKind "audio" and describe the mood and genre ("calm cinematic strings", "upbeat corporate", "lo-fi beat"); check the candidate's duration against the span it must cover before importing.`,
+  search_assets: `Search for video, picture or audio material outside the project. Returns candidates with an id, title, source, license (name, status clear/attribution/restricted/unknown and how confidently it was found), author, size, duration when the source reports it, and page URL, plus what each searched source answered, and what the policy blocked. The license facts come from the source itself — report them as given and never guess one. ${POLICY_NOTE} Search with short concrete words (the subject, in English too); use "sources" to narrow to source ids from your task context ("web" = the web search backend, available only in "any" mode). For a music bed or a sound effect, set mediaKind "audio" and describe the mood and genre ("calm cinematic strings", "upbeat corporate", "lo-fi beat"); pass licenseStatuses ["clear", "attribution"] when the user asks for royalty-free or non-copyrighted music, so restricted and unknown licenses are never offered; check the candidate's duration against the span it must cover before importing. Add the imported audio with edit_timeline add_clip (audio track) and set its level with the clip's volume, or duck it under speech with duck_audio.`,
   inspect_url: `Read one public web page or media URL and list the media it offers as importable candidates, with the page's own author and license information. Use it on a page a search pointed to, or a URL the user gave. Stream manifests (HLS/DASH) and protected media are not importable. ${POLICY_NOTE}`,
   import_asset: `Download a candidate (by the id from search_assets/inspect_url) — or a direct media URL — into the project under assets/research/ and record where it came from: URL, source, author and license are stored by the server from the source's own data, not from you. Converts the file for the editor when needed, and detects duplicates (an asset already in the project is reused, not downloaded again). Pass exactly one of "candidate" or "url". Pass "resolveMissing" (a Missing Asset node id from read_story) to resolve that node with the imported asset in the same step; in a Story build turn that works only until build_story has run (the graph is frozen after it), later imports go without resolveMissing. Import only material that will actually be used. If downloads need the user's approval, the call asks them in the chat and waits for the answer — just call it. A candidate whose license status is restricted (non-commercial or no-derivatives) always asks the user for that asset first; if they decline, take another. At most ${RESEARCH_LIMITS.importsPerTurn} imports per turn: choose what you need before importing. The import is part of this turn's checkpoint, so the user can revert it. ${POLICY_NOTE}`,
   resolve_missing_asset: `Resolve a Missing Asset node of the Story Graph with a media file that is already in the project (for example one imported earlier). The node becomes a video, picture or music node for that file and keeps its attachments. Refused for a locked node, and in a Story build turn once build_story has run (the graph is frozen after it).`,
@@ -161,6 +162,13 @@ const PARAMETERS: Record<ResearchToolName, Record<string, unknown>> = {
         maximum: RESEARCH_LIMITS.searchResults,
         description:
           "Results per source. The turn's Execution Quality sets the default and the maximum; a larger value is reduced to it.",
+      },
+      licenseStatuses: {
+        type: "array",
+        minItems: 1,
+        items: { type: "string", enum: [...LICENSE_STATUSES] },
+        description:
+          'Keep only candidates with one of these source-declared license statuses. For royalty-free music use ["clear", "attribution"]; "restricted" means non-commercial or no-derivatives, "unknown" means the source did not say.',
       },
     },
     required: ["query", "mediaKind"],

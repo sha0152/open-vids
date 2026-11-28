@@ -5,6 +5,7 @@ use openvids_native_engine::{describe_plan, render_scene, render_scene_gpu, Scen
 
 fn usage() -> &'static str {
     "openvids-render-native <scene.json> <output.mp4> [--encoder NAME] [--print-plan]\n\
+     [--progress-json] [--cpu | --gpu]\n\
      \n\
      Environment:\n\
        OPENVIDS_FFMPEG           ffmpeg binary (default: ffmpeg)\n\
@@ -36,12 +37,14 @@ fn run() -> Result<(), String> {
     let mut print_plan = false;
     let mut cpu = false;
     let mut gpu = false;
+    let mut progress_json = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--encoder" => {
                 encoder = Some(args.next().ok_or("--encoder needs a name")?);
             }
             "--print-plan" => print_plan = true,
+            "--progress-json" => progress_json = true,
             "--cpu" => cpu = true,
             "--gpu" => gpu = true,
             "-h" | "--help" => {
@@ -65,12 +68,24 @@ fn run() -> Result<(), String> {
     }
     let report = |progress: openvids_native_engine::RenderProgress| {
         let percent = progress.frame as f64 / progress.total_frames as f64 * 100.0;
-        eprintln!(
-            "[native-render] {}/{} frames ({percent:.1}%) in {:.1}s",
-            progress.frame,
-            progress.total_frames,
-            progress.elapsed.as_secs_f64()
-        );
+        if progress_json {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "type": "progress",
+                    "frame": progress.frame,
+                    "total": progress.total_frames,
+                    "percent": percent,
+                })
+            );
+        } else {
+            eprintln!(
+                "[native-render] {}/{} frames ({percent:.1}%) in {:.1}s",
+                progress.frame,
+                progress.total_frames,
+                progress.elapsed.as_secs_f64()
+            );
+        }
     };
     let stats = if gpu {
         render_scene_gpu(&scene, &output, encoder.as_deref(), report)
@@ -88,15 +103,31 @@ fn run() -> Result<(), String> {
         }
     }
     .map_err(|error| error.to_string())?;
-    println!(
-        "rendered {}x{} @ {:.3} fps, {} frames in {:.1}s with {} -> {}",
-        stats.width,
-        stats.height,
-        stats.fps,
-        stats.frames,
-        stats.elapsed.as_secs_f64(),
-        stats.encoder,
-        output.display()
-    );
+    if progress_json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "type": "complete",
+                "width": stats.width,
+                "height": stats.height,
+                "fps": stats.fps,
+                "frames": stats.frames,
+                "elapsedSeconds": stats.elapsed.as_secs_f64(),
+                "encoder": stats.encoder,
+                "output": output.display().to_string(),
+            })
+        );
+    } else {
+        println!(
+            "rendered {}x{} @ {:.3} fps, {} frames in {:.1}s with {} -> {}",
+            stats.width,
+            stats.height,
+            stats.fps,
+            stats.frames,
+            stats.elapsed.as_secs_f64(),
+            stats.encoder,
+            output.display()
+        );
+    }
     Ok(())
 }

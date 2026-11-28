@@ -339,6 +339,7 @@ export class ResearchService {
     const limit = Math.min(request.limit ?? DEFAULT_LIMIT, RESEARCH_LIMITS.searchResults);
     const blocked: AssetSearchResult["blocked"] = [];
     const notes: string[] = [];
+    const licenseFilter = request.licenseStatuses?.length ? new Set(request.licenseStatuses) : null;
     const wanted = new Set(
       request.sources ?? [
         ...policy.sources
@@ -472,6 +473,7 @@ export class ResearchService {
         ) {
           continue;
         }
+        if (licenseFilter && !licenseFilter.has(candidate.license.status)) continue;
         const grants =
           plan.source && plan.source.connector !== "site" && host !== null ? [host] : [];
         if (!hostAllowed(policy, host, grants)) continue;

@@ -377,6 +377,73 @@ export function useRenderQueue(
     [projectId, activeCompPathRef, watchProgress, addSessionJob, ffmpeg, ffmpegMissing],
   );
 
+  // Render the project's native/scene.json. It joins the same queue and
+  // progress stream as an HTML render, so the Renders panel follows it with
+  // no second transport.
+  const startNativeRender = useCallback(async () => {
+    if (!projectId) return;
+    if (ffmpegMissing) {
+      addSessionJob({
+        id: generateId(),
+        status: "failed",
+        progress: 0,
+        error: ffmpegInstallMessage(ffmpeg),
+        filename: t("renders.job.exportBlocked"),
+        createdAt: Date.now(),
+      });
+      return;
+    }
+    const startTime = Date.now();
+    let res: Response;
+    try {
+      res = await fetch(buildProjectApiPath(projectId, "/native-render"), {
+        method: "POST",
+      });
+    } catch (err) {
+      const cause = err instanceof Error ? err.message : String(err);
+      addSessionJob({
+        id: generateId(),
+        status: "failed",
+        progress: 0,
+        error: t("renders.error.unreachable", { cause }),
+        filename: t("renders.job.exportFailed"),
+        createdAt: startTime,
+      });
+      return;
+    }
+    if (!res.ok) {
+      addSessionJob({
+        id: generateId(),
+        status: "failed",
+        progress: 0,
+        error: await readServerError(res),
+        filename: t("renders.job.exportFailed"),
+        createdAt: startTime,
+      });
+      return;
+    }
+    const started: unknown = await res.json();
+    const jobId =
+      typeof started === "object" &&
+      started !== null &&
+      "jobId" in started &&
+      typeof started.jobId === "string"
+        ? started.jobId
+        : "";
+    const standing = readQueueStanding(started);
+    addSessionJob({
+      id: jobId,
+      status: readActiveStatus(started) ?? "rendering",
+      progress: 0,
+      queuePosition: standing.position,
+      queueHolder: standing.holder,
+      filename: `${jobId}.mp4`,
+      createdAt: startTime,
+    });
+    watchProgress(jobId, startTime);
+    return jobId;
+  }, [projectId, watchProgress, addSessionJob, ffmpeg, ffmpegMissing]);
+
   // Cancel an in-flight render. The job row stays (as "cancelled") so the
   // user sees the outcome; the SSE stream is closed either way.
   const cancelRender = useCallback(
@@ -488,6 +555,7 @@ export function useRenderQueue(
       openRender,
       clearCompleted,
       startRender: startRender as (options: unknown) => Promise<void>,
+      startNativeRender,
       // Every Export control reads these, so no caller has to decide for
       // itself whether this machine can encode.
       ffmpeg,
@@ -507,6 +575,7 @@ export function useRenderQueue(
       openRender,
       clearCompleted,
       startRender,
+      startNativeRender,
       ffmpeg,
       ffmpegMissing,
       ffmpegChecking,

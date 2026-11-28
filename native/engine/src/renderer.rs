@@ -1,5 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::compositor::cpu::CpuCompositor;
@@ -12,6 +13,7 @@ use crate::media::ffmpeg::{
 };
 use crate::media::{FrameEncoder, MediaProvider};
 use crate::scene::{Color, Scene, Source, Transform};
+use crate::text::{rasterize_text, TextRequest};
 
 #[derive(Clone, Debug)]
 pub struct RenderProgress {
@@ -39,7 +41,7 @@ struct PreparedLayer {
 
 enum PreparedImage {
     Color(Color),
-    Rgba(RgbaFrame),
+    Rgba(Arc<RgbaFrame>),
 }
 
 /// Render a scene with the CPU reference compositor. The frame loop is
@@ -113,6 +115,7 @@ where
     let started = Instant::now();
     let mut last_report = started;
     let mut active_ids = HashSet::new();
+    let mut text_layers: HashMap<String, Arc<RgbaFrame>> = HashMap::new();
 
     for frame_index in 0..total_frames {
         let time = scene.time_for_frame(frame_index);
@@ -122,13 +125,14 @@ where
             active_ids.insert(layer.layer.id.clone());
         }
         media.retire(&active_ids);
+        text_layers.retain(|id, _| active_ids.contains(id));
 
         let mut prepared = Vec::with_capacity(active.len());
         for layer in &active {
             match &layer.layer.source {
                 Source::Color { color } => prepared.push(PreparedLayer {
                     id: layer.layer.id.clone(),
-                    transform: layer.layer.transform,
+                    transform: layer.transform(),
                     opacity: layer.opacity(),
                     image: PreparedImage::Color(*color),
                 }),
@@ -136,11 +140,43 @@ where
                     if let Some(frame) = media.frame(layer.layer, layer.source_time, scene.fps)? {
                         prepared.push(PreparedLayer {
                             id: layer.layer.id.clone(),
-                            transform: layer.layer.transform,
+                            transform: layer.transform(),
                             opacity: layer.opacity(),
-                            image: PreparedImage::Rgba(frame),
+                            image: PreparedImage::Rgba(Arc::new(frame)),
                         });
                     }
+                }
+                Source::Text {
+                    text,
+                    font,
+                    size,
+                    color,
+                    line_height,
+                    max_width,
+                    align,
+                } => {
+                    let frame = match text_layers.get(&layer.layer.id) {
+                        Some(frame) => Arc::clone(frame),
+                        None => {
+                            let frame = Arc::new(rasterize_text(&TextRequest {
+                                text,
+                                font: font.as_deref(),
+                                size: *size,
+                                color: *color,
+                                line_height: *line_height,
+                                max_width: *max_width,
+                                align: *align,
+                            })?);
+                            text_layers.insert(layer.layer.id.clone(), Arc::clone(&frame));
+                            frame
+                        }
+                    };
+                    prepared.push(PreparedLayer {
+                        id: layer.layer.id.clone(),
+                        transform: layer.transform(),
+                        opacity: layer.opacity(),
+                        image: PreparedImage::Rgba(frame),
+                    });
                 }
             }
         }
@@ -207,6 +243,7 @@ pub fn describe_plan(scene: &Scene) -> String {
             Source::Color { .. } => "color",
             Source::Video { .. } => "video",
             Source::Image { .. } => "image",
+            Source::Text { .. } => "text",
         };
         lines.push(format!(
             "  {} [{}] {:.3}-{:.3}s opacity {:.2}",

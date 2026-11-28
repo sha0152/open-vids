@@ -84,6 +84,7 @@ mod install_job;
 mod intake;
 mod locales;
 mod logfile;
+mod native_engine;
 mod platform;
 mod prefs;
 mod proc;
@@ -681,6 +682,10 @@ pub fn run() {
                         root.join(platform::BUN_BIN),
                         root.join("serve.mjs"),
                         root.join("hyperframes").join("cli.js"),
+                    );
+                    native_engine::set_production_binary(
+                        root.join("native")
+                            .join(platform::exe_name("openvids-render-native")),
                     );
                 }
             }

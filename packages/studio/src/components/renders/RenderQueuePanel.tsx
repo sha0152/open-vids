@@ -1,8 +1,15 @@
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { RenderQueue } from "./RenderQueue";
 import type { RenderJob } from "./useRenderQueue";
 import { useStudioPlaybackContext, useStudioShellContext } from "../../contexts/StudioContext";
 import { usePreviewVariablesStore } from "../../hooks/previewVariablesStore";
+import { buildProjectApiPath } from "../../utils/projectRouting";
+
+interface NativeSceneStatus {
+  available: boolean;
+  engineAvailable: boolean;
+  error?: string;
+}
 
 /**
  * The Renders tab, wired to the shell context.
@@ -20,6 +27,39 @@ export const RenderQueuePanel = memo(function RenderQueuePanel() {
     renderQueue,
   } = useStudioShellContext();
   const { refreshKey } = useStudioPlaybackContext();
+  const [nativeScene, setNativeScene] = useState<NativeSceneStatus | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    void fetch(buildProjectApiPath(projectId, "/native/scene"), {
+      signal: controller.signal,
+    })
+      .then(async (response) => (response.ok ? ((await response.json()) as unknown) : null))
+      .then((body) => {
+        if (cancelled) return;
+        if (
+          typeof body === "object" &&
+          body !== null &&
+          "available" in body &&
+          typeof body.available === "boolean"
+        ) {
+          setNativeScene({
+            available: body.available,
+            engineAvailable: "engineAvailable" in body && body.engineAvailable === true,
+            ...("error" in body && typeof body.error === "string" ? { error: body.error } : {}),
+          });
+        } else {
+          setNativeScene(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setNativeScene(null);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [projectId, refreshKey]);
 
   return (
     <RenderQueue
@@ -56,6 +96,8 @@ export const RenderQueuePanel = memo(function RenderQueuePanel() {
         .replace(/\.html$/, "")}
       composition={activeCompPath}
       refreshKey={refreshKey}
+      nativeScene={nativeScene}
+      onStartNativeRender={renderQueue.startNativeRender}
       isRendering={renderQueue.isRendering}
     />
   );

@@ -8,6 +8,7 @@ import {
   dedupeOpenTelemetryVersions,
   foreignPrebuildHints,
   longestStagedRelativePath,
+  nativeFileName,
   lockedPackageIds,
   lookupOnPath,
   OTEL_DEDUP_VERSIONS,
@@ -35,6 +36,14 @@ describe("bunFileName", () => {
     // not drift: the staged file, the Tauri resource map and the Rust lookup
     // all name it.
     assert.equal(bunFileName("win32"), "bun.exe");
+  });
+});
+
+describe("nativeFileName", () => {
+  it("stages openvids-render-native.exe on Windows and the plain name elsewhere", () => {
+    assert.equal(nativeFileName("win32"), "openvids-render-native.exe");
+    assert.equal(nativeFileName("darwin"), "openvids-render-native");
+    assert.equal(nativeFileName("linux"), "openvids-render-native");
   });
 });
 

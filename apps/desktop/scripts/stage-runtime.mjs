@@ -80,7 +80,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stageLicenses } from "./licenses.mjs";
 
@@ -89,6 +89,7 @@ const DESKTOP = resolve(HERE, "..");
 const REPO_ROOT = resolve(DESKTOP, "..", "..");
 
 const RUNTIME = join(DESKTOP, "runtime");
+const NATIVE_DIR = join(RUNTIME, "native");
 const HF_DIR = join(RUNTIME, "hyperframes");
 const CLI_DIST = join(REPO_ROOT, "packages", "cli", "dist");
 const AGENT_RUNTIME_SOURCE = join(REPO_ROOT, "packages", "agent-runtime");
@@ -113,6 +114,11 @@ export function bunFileName(platform = process.platform) {
   return platform === "win32" ? "bun.exe" : "bun";
 }
 
+/** The native renderer's binary name; mirrors `platform::exe_name`. */
+export function nativeFileName(platform = process.platform) {
+  return platform === "win32" ? "openvids-render-native.exe" : "openvids-render-native";
+}
+
 /**
  * Find `name` on `PATH` the way a shell would. Unlike `execFileSync("which",
  * ...)` this works on Windows too: it tries every `PATHEXT` suffix in every
@@ -126,17 +132,19 @@ export function lookupOnPath(
     pathext = process.env.PATHEXT,
   } = {},
 ) {
-  const dirs = path.split(platform === "win32" ? ";" : delimiter);
+  const dirs = path.split(platform === "win32" ? ";" : ":");
   const suffixes =
     platform === "win32" ? ["", ...(pathext ?? ".EXE;.CMD;.BAT;.COM").split(";")] : [""];
   for (const dir of dirs) {
     if (!dir) continue;
     for (const suffix of suffixes) {
-      const candidate = join(dir, `${name}${suffix}`);
-      try {
-        if (statSync(candidate).isFile()) return candidate;
-      } catch {
-        // Not here; try the next candidate.
+      for (const variant of new Set([suffix, suffix.toLowerCase(), suffix.toUpperCase()])) {
+        const candidate = join(dir, `${name}${variant}`);
+        try {
+          if (statSync(candidate).isFile()) return candidate;
+        } catch {
+          // Not here; try the next candidate.
+        }
       }
     }
   }
@@ -737,6 +745,22 @@ function main() {
     chmodSync(join(RUNTIME, bunName), 0o755);
   }
   log(`staged bun runtime from ${bunPath}`);
+
+  // ── 4c. The native renderer ───────────────────────────────────────────────
+  const nativeName = nativeFileName();
+  const nativeSource = join(REPO_ROOT, "native", "engine", "target", "release", nativeName);
+  if (!existsSync(nativeSource)) {
+    fail(
+      `native renderer not built at ${nativeSource}: run \`bun run native:build\` before staging`,
+    );
+  }
+  mkdirSync(NATIVE_DIR, { recursive: true });
+  cpSync(nativeSource, join(NATIVE_DIR, nativeName), { dereference: true });
+  if (process.platform !== "win32") {
+    chmodSync(join(NATIVE_DIR, nativeName), 0o755);
+  }
+  log(`staged native renderer from ${nativeSource}`);
+
   // The launcher the app spawns instead of `cli.js` directly. See its header for
   // why the parent-death watch has to live in the child.
   cpSync(join(DESKTOP, "sidecar", "serve.mjs"), join(RUNTIME, "serve.mjs"), { dereference: true });
@@ -762,6 +786,7 @@ function main() {
         cli: join("hyperframes", "cli.js"),
         studioIndex: join("hyperframes", "studio", "index.html"),
         agentRuntime: agentRuntimeStaged ? "agent-runtime" : null,
+        nativeEngine: join("native", nativeName),
         version: cliPkg.version,
       },
       null,

@@ -156,6 +156,61 @@ impl Transform {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Easing {
+    #[default]
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+}
+
+impl Easing {
+    fn apply(self, t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => t,
+            Self::EaseIn => t * t,
+            Self::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Self::EaseInOut => t * t * (3.0 - 2.0 * t),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Keyframe {
+    /// Seconds since the layer started.
+    pub time: f64,
+    #[serde(default)]
+    pub transform: Transform,
+    #[serde(default = "default_opacity")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub easing: Easing,
+}
+
+fn default_text_size() -> f32 {
+    64.0
+}
+
+fn default_text_color() -> Color {
+    Color::WHITE
+}
+
+fn default_line_height() -> f32 {
+    1.2
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Source {
@@ -170,6 +225,23 @@ pub enum Source {
     },
     Image {
         path: PathBuf,
+    },
+    Text {
+        text: String,
+        /// Relative to the scene file when not absolute.
+        #[serde(default)]
+        font: Option<PathBuf>,
+        #[serde(default = "default_text_size")]
+        size: f32,
+        #[serde(default = "default_text_color")]
+        color: Color,
+        #[serde(default = "default_line_height")]
+        line_height: f32,
+        /// Wrap at word boundaries once a line exceeds this width.
+        #[serde(default)]
+        max_width: Option<f32>,
+        #[serde(default)]
+        align: TextAlign,
     },
 }
 
@@ -193,6 +265,9 @@ pub struct Layer {
     pub opacity: f32,
     #[serde(default)]
     pub transform: Transform,
+    /// Optional per-layer animation. When present, these replace `transform` and `opacity` for the whole layer.
+    #[serde(default)]
+    pub keyframes: Vec<Keyframe>,
     #[serde(flatten)]
     pub source: Source,
 }
@@ -225,6 +300,32 @@ impl Layer {
             )));
         }
         self.transform.validate(&self.id)?;
+        let mut previous_time = f64::NEG_INFINITY;
+        for keyframe in &self.keyframes {
+            if !keyframe.time.is_finite()
+                || keyframe.time < 0.0
+                || keyframe.time > self.duration + 1e-9
+            {
+                return Err(EngineError::InvalidScene(format!(
+                    "layer {:?} has a keyframe outside its duration",
+                    self.id
+                )));
+            }
+            if keyframe.time <= previous_time {
+                return Err(EngineError::InvalidScene(format!(
+                    "layer {:?} keyframes must be in strictly increasing time order",
+                    self.id
+                )));
+            }
+            previous_time = keyframe.time;
+            if !(0.0..=1.0).contains(&keyframe.opacity) || !keyframe.opacity.is_finite() {
+                return Err(EngineError::InvalidScene(format!(
+                    "layer {:?} has a keyframe opacity outside 0..=1",
+                    self.id
+                )));
+            }
+            keyframe.transform.validate(&self.id)?;
+        }
         match &self.source {
             Source::Video { in_point, .. } if !in_point.is_finite() || *in_point < 0.0 => {
                 return Err(EngineError::InvalidScene(format!(
@@ -238,9 +339,90 @@ impl Layer {
                     self.id
                 )));
             }
+            Source::Text {
+                text,
+                font,
+                size,
+                line_height,
+                max_width,
+                ..
+            } => {
+                if text.trim().is_empty() {
+                    return Err(EngineError::InvalidScene(format!(
+                        "text layer {:?} has no text",
+                        self.id
+                    )));
+                }
+                if let Some(font) = font {
+                    if font.as_os_str().is_empty() {
+                        return Err(EngineError::InvalidScene(format!(
+                            "text layer {:?} has an empty font path",
+                            self.id
+                        )));
+                    }
+                }
+                if !size.is_finite() || *size <= 0.0 || *size > 4096.0 {
+                    return Err(EngineError::InvalidScene(format!(
+                        "text layer {:?} has an invalid font size",
+                        self.id
+                    )));
+                }
+                if !line_height.is_finite() || *line_height <= 0.0 || *line_height > 10.0 {
+                    return Err(EngineError::InvalidScene(format!(
+                        "text layer {:?} has an invalid line height",
+                        self.id
+                    )));
+                }
+                if let Some(max_width) = max_width {
+                    if !max_width.is_finite() || *max_width <= 0.0 {
+                        return Err(EngineError::InvalidScene(format!(
+                            "text layer {:?} has an invalid max width",
+                            self.id
+                        )));
+                    }
+                }
+            }
             _ => {}
         }
         Ok(())
+    }
+
+    /// The transform and opacity at a local layer time; keyframes replace the base values when present.
+    pub fn sample(&self, local_time: f64) -> (Transform, f32) {
+        let Some(first) = self.keyframes.first() else {
+            return (self.transform, self.opacity);
+        };
+        if local_time <= first.time || self.keyframes.len() == 1 {
+            return (first.transform, first.opacity);
+        }
+        let last = self.keyframes.last().expect("non-empty");
+        if local_time >= last.time {
+            return (last.transform, last.opacity);
+        }
+        for pair in self.keyframes.windows(2) {
+            let (from, to) = (&pair[0], &pair[1]);
+            if local_time < from.time || local_time > to.time {
+                continue;
+            }
+            let span = to.time - from.time;
+            let t = if span <= f64::EPSILON {
+                0.0
+            } else {
+                ((local_time - from.time) / span) as f32
+            };
+            let eased = to.easing.apply(t);
+            let lerp = |a: f32, b: f32| a + (b - a) * eased;
+            return (
+                Transform {
+                    x: lerp(from.transform.x, to.transform.x),
+                    y: lerp(from.transform.y, to.transform.y),
+                    scale_x: lerp(from.transform.scale_x, to.transform.scale_x),
+                    scale_y: lerp(from.transform.scale_y, to.transform.scale_y),
+                },
+                lerp(from.opacity, to.opacity),
+            );
+        }
+        (last.transform, last.opacity)
     }
 }
 
@@ -353,6 +535,13 @@ impl Scene {
                         *path = base.join(&*path);
                     }
                 }
+                Source::Text { font, .. } => {
+                    if let Some(path) = font {
+                        if path.is_relative() {
+                            *path = base.join(&*path);
+                        }
+                    }
+                }
                 Source::Color { .. } => {}
             }
         }
@@ -456,7 +645,11 @@ pub struct ActiveLayer<'a> {
 }
 
 impl ActiveLayer<'_> {
+    pub fn transform(&self) -> Transform {
+        self.layer.sample(self.local_time).0
+    }
+
     pub fn opacity(&self) -> f32 {
-        self.layer.opacity
+        self.layer.sample(self.local_time).1
     }
 }

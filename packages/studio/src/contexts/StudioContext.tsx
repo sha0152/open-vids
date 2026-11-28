@@ -40,6 +40,7 @@ export interface StudioShellValue {
     openRender: (job: RenderJob) => void;
     clearCompleted: () => void;
     startRender: (options: unknown) => Promise<void>;
+    startNativeRender: () => Promise<string | undefined>;
     /** Encoder availability. `null` means "no answer", not "missing". */
     ffmpeg: FfmpegStatus | null;
     /** True only when the server positively reported no usable FFmpeg. */

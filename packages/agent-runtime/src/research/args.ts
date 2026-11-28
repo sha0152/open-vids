@@ -1,9 +1,11 @@
 import {
+  LICENSE_STATUSES,
   RESEARCH_LIMITS,
   RESEARCH_MEDIA_KINDS,
   WEBSITE_LIMITS,
   isRecord,
   type AssetSearchRequest,
+  type LicenseStatus,
   type ResearchMediaKind,
 } from "@hyperframes/agent-protocol";
 import type { HostToolResult } from "../backend.js";
@@ -68,7 +70,24 @@ export function parseSearch(args: unknown): AssetSearchRequest {
       throw invalid("limit must be a positive integer");
     request.limit = Math.min(limit, RESEARCH_LIMITS.searchResults);
   }
+  const licenseStatuses = optionalLicenseStatuses(record);
+  if (licenseStatuses) request.licenseStatuses = licenseStatuses;
   return request;
+}
+
+function optionalLicenseStatuses(record: Record<string, unknown>): LicenseStatus[] | undefined {
+  const value = record.licenseStatuses;
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw invalid("licenseStatuses must be a non-empty array");
+  }
+  const statuses: LicenseStatus[] = [];
+  for (const entry of value) {
+    const status = LICENSE_STATUSES.find((candidate) => candidate === entry);
+    if (!status) throw invalid(`licenseStatuses may only contain ${LICENSE_STATUSES.join(", ")}`);
+    if (!statuses.includes(status)) statuses.push(status);
+  }
+  return statuses;
 }
 
 /** A recording viewport side: an even integer within the limits, or nothing when not given. */

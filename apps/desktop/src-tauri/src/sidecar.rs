@@ -356,7 +356,16 @@ fn studio_command(
         command.env(key, value);
     }
     for (key, value) in super::ffmpeg_install::managed_env() {
+        // The native engine names its tools differently from the JS pipeline.
+        if key == "HYPERFRAMES_FFMPEG_PATH" {
+            command.env("OPENVIDS_FFMPEG", &value);
+        } else if key == "HYPERFRAMES_FFPROBE_PATH" {
+            command.env("OPENVIDS_FFPROBE", &value);
+        }
         command.env(key, value);
+    }
+    if let Some(binary) = super::native_engine::binary() {
+        command.env("OPENVIDS_NATIVE_ENGINE", binary);
     }
     command
 }

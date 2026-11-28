@@ -1,5 +1,6 @@
 import {
   ASSET_SEARCH_MODES,
+  LICENSE_STATUSES,
   RESEARCH_LIMITS,
   RESEARCH_MEDIA_KINDS,
   WEBSITE_FILE_MODES,
@@ -13,6 +14,7 @@ import {
   type AssetSearchRequest,
   type ImportAssetRequest,
   type InspectUrlRequest,
+  type LicenseStatus,
   type RecordWebsiteRequest,
   type ResearchMediaKind,
   type ResolveMissingRequest,
@@ -152,7 +154,7 @@ export function parseSetApiKey(raw: unknown): SetSourceApiKeyRequest {
 }
 
 export function parseSearchRequest(raw: unknown): AssetSearchRequest {
-  const value = body(raw, ["query", "mediaKind", "sources", "limit"]);
+  const value = body(raw, ["query", "mediaKind", "sources", "limit", "licenseStatuses"]);
   let limit: number | undefined;
   if (value.limit !== undefined) {
     if (typeof value.limit !== "number" || !Number.isInteger(value.limit) || value.limit < 1) {
@@ -167,7 +169,28 @@ export function parseSearchRequest(raw: unknown): AssetSearchRequest {
       sources: stringList(value.sources, "sources").map((source) => source.slice(0, ID_CHARS)),
     }),
     ...(limit !== undefined && { limit }),
+    ...(value.licenseStatuses !== undefined && {
+      licenseStatuses: licenseStatusList(value.licenseStatuses),
+    }),
   };
+}
+
+function licenseStatusList(value: unknown): LicenseStatus[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ResearchFailure("invalid_request", "licenseStatuses must be a non-empty array");
+  }
+  const statuses: LicenseStatus[] = [];
+  for (const entry of value) {
+    const status = LICENSE_STATUSES.find((candidate) => candidate === entry);
+    if (!status) {
+      throw new ResearchFailure(
+        "invalid_request",
+        `licenseStatuses may only contain ${LICENSE_STATUSES.join(", ")}`,
+      );
+    }
+    if (!statuses.includes(status)) statuses.push(status);
+  }
+  return statuses;
 }
 
 export function parseInspectRequest(raw: unknown): InspectUrlRequest {

@@ -4,6 +4,7 @@ pub mod frame;
 pub mod media;
 pub mod renderer;
 pub mod scene;
+pub mod text;
 
 pub use compositor::cpu::CpuCompositor;
 pub use compositor::gpu::GpuCompositor;

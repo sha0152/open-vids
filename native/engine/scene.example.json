@@ -20,7 +20,12 @@
       "opacity": 0.85,
       "type": "color",
       "color": "#1f6feb",
-      "transform": { "x": 0, "y": 0, "scale_x": 0.6, "scale_y": 0.45 }
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "scale_x": 0.6,
+        "scale_y": 0.45
+      }
     },
     {
       "id": "footer",
@@ -28,7 +33,45 @@
       "duration": 2.0,
       "type": "color",
       "color": "#f0b429",
-      "transform": { "x": 0, "y": 260, "scale_x": 0.9, "scale_y": 0.08 }
+      "transform": {
+        "x": 0,
+        "y": 260,
+        "scale_x": 0.9,
+        "scale_y": 0.08
+      }
+    },
+    {
+      "id": "title",
+      "start": 0.1,
+      "duration": 2.9,
+      "type": "text",
+      "text": "OpenVids native",
+      "font": "../../registry/blocks/wireframe-portal-title/assets/fonts/Geist-Bold.ttf",
+      "size": 64,
+      "color": "#ffffff",
+      "align": "center",
+      "max_width": 900,
+      "keyframes": [
+        {
+          "time": 0.0,
+          "opacity": 0.0,
+          "transform": {
+            "y": 18,
+            "scale_x": 0.98,
+            "scale_y": 0.98
+          }
+        },
+        {
+          "time": 0.4,
+          "opacity": 1.0,
+          "transform": {
+            "y": 0,
+            "scale_x": 1,
+            "scale_y": 1
+          },
+          "easing": "ease_out"
+        }
+      ]
     }
   ]
 }

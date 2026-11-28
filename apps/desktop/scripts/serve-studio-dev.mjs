@@ -45,6 +45,14 @@ const STUDIO_PROJECTS_DIR = join(REPO_ROOT, "packages", "studio", "data", "proje
 // up (`home_internal::write_dev_link`). Vite starts before the shell, so it
 // gets the path, not the values; the Studio server re-reads the file per call.
 const HOME_LINK_FILE = join(REPO_ROOT, "packages", "studio", "data", "home-link.json");
+const NATIVE_ENGINE = join(
+  REPO_ROOT,
+  "native",
+  "engine",
+  "target",
+  "release",
+  process.platform === "win32" ? "openvids-render-native.exe" : "openvids-render-native",
+);
 
 function log(message) {
   process.stderr.write(`[openvids] ${message}\n`);
@@ -153,6 +161,7 @@ const child = spawn("bun", args, {
   env: {
     ...process.env,
     OPENVIDS_HOME_FILE: HOME_LINK_FILE,
+    ...(existsSync(NATIVE_ENGINE) ? { OPENVIDS_NATIVE_ENGINE: NATIVE_ENGINE } : {}),
     // The shell sets this on the production sidecar; here a dev build is beta unless forced off.
     OPENVIDS_BETA_FEATURES: devBetaFeatures(process.env.OPENVIDS_BETA_FEATURES),
   },
